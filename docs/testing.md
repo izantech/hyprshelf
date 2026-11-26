@@ -1,0 +1,36 @@
+# Testing and compatibility
+
+Run commands from the repository root. The pure Lua model suite exercises state transitions and geometry without a running compositor.
+
+```sh
+lua tests/model.lua
+```
+
+The integration fixtures start a nested Hyprland with private XDG directories and send input to that instance. They require a parent Wayland socket, Python, Kitty, wlrctl and wtype. Visual checks also use grim and Pillow. The browser fixture needs a Wayland Chromium-based browser. Use a fixture's `--help` for executable overrides.
+
+```sh
+parent="$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+plugin="$PWD/native/hyprshelf.so"
+python tests/milestone-1.py "$parent"
+make -C native
+python tests/groups.py "$parent" --plugin "$plugin"
+python tests/preview.py "$parent" --plugin "$plugin" --scale 1.6
+```
+
+| Fixture in [tests](../tests/) | What it checks |
+| --- | --- |
+| `milestone-1.py` | A → B → C swaps, stable slots, focus and layout restoration |
+| `groups.py` | Join, split, restore, close and move. The optional plugin adds drag and resize coverage. |
+| `desktop.py` | Per-workspace layout rules, fullscreen, floating and pinned windows, monitor migration and disconnect. Supply `--overview` with a matching hyprexpo plugin to exercise F3. |
+| `preview.py` | Responsive browser viewport, motion and selection clicks. Compare `--lua-control` with `--plugin` at scales 1 and 1.6. |
+| `subsurface.py` | Subsurface placement, cropping, damage and transient activation. Builds its client with a C compiler, wayland-scanner, wayland-protocols and Wayland client headers. |
+| `drag.py`, `drag_bounds.py`, `drag_animation.py` | Drop outcomes, aspect ratio, decorated bounds and animation. Bounds options cover workspace overrides, portrait groups and offset monitors. |
+| `xdg_move.py` | Client-initiated Wayland title-bar moves and release handling |
+
+## After a Hyprland upgrade
+
+The plugin checks the Hyprland revision and plugin ABI hash at load time. Inspect each private hook's signature and call sites in the matching compositor source before updating the pin. The current implementation intercepts Wayland backend configuration, surface rendering and damage, pointer routing and layout drag initiation.
+
+Run the Lua-only swap test first. Build against the reviewed headers, load and unload the plugin in a nested compositor, then repeat the browser, group, input and desktop checks. Compare drag hit targets and rendered boundaries at both integer and fractional scale.
+
+[Native setup and pinned revision](setup.md#enable-native-previews) · [Documentation index](README.md)
