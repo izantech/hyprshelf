@@ -1,0 +1,27 @@
+local shelf = require("../hyprshelf.lua")
+
+hl.monitor({ output = "", mode = "preferred", position = "auto", scale = 1 })
+hl.config({
+    general = { layout = "dwindle" },
+    animations = { enabled = false },
+    input = { resolve_binds_by_sym = true },
+})
+
+hl.window_rule({
+    name = "shelf-demo-start-tiled",
+    match = { class = "hyprshelf-demo" },
+    suppress_event = "maximize",
+})
+
+hl.on("hyprland.start", function()
+    for _, title in ipairs({ "A", "B", "C" }) do
+        hl.exec_cmd("kitty --class hyprshelf-demo --start-as normal --title Shelf-" .. title .. " env 'PS1=Shelf-" .. title .. " $ ' bash --norc -i")
+    end
+end)
+
+hl.bind("CTRL + ALT + S", shelf.toggle)
+hl.bind("CTRL + mouse:272", shelf.join, { non_consuming = true })
+hl.bind("CTRL + ALT + G", shelf.split)
+hl.bind("CTRL + ALT + H", shelf.shelve)
+hl.bind("CTRL + ALT + Return", hl.dsp.exec_cmd("kitty"))
+hl.bind("CTRL + ALT + Escape", hl.dsp.exit())
