@@ -4,8 +4,11 @@ if type(existing) == "table" then
     return existing
 end
 
-local directory = debug.getinfo(1, "S").source:match("^@(.*/)") or ""
-local model = dofile(directory .. "shelf/model.lua")
+local model = ...
+if type(model) ~= "table" then
+    local directory = debug.getinfo(1, "S").source:match("^@(.*/)") or ""
+    model = dofile(directory .. "shelf/model.lua")
+end
 local layout_name = "lua:hyprshelf"
 local card_tag = "hyprshelf-card"
 local refresh_message = "hyprshelf-refresh"

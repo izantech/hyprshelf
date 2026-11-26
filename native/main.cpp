@@ -1257,7 +1257,42 @@ int luaProject(lua_State* lua) {
     return 0;
 }
 
+constexpr char modelChunk[] = {
+#embed "../shelf/model.lua"
+};
+constexpr char layoutChunk[] = {
+#embed "../hyprshelf.lua"
+};
+[[gnu::used]] constexpr char license[] = {
+#embed "../LICENSE"
+    , 0
+};
+[[gnu::used]] constexpr char notices[] = {
+#embed "../THIRD_PARTY_NOTICES.md"
+    , 0
+};
+
+int shelfAction(lua_State* lua, const char* action) {
+    luaL_getsubtable(lua, LUA_REGISTRYINDEX, LUA_LOADED_TABLE);
+    lua_getfield(lua, -1, "hyprshelf");
+    if (!lua_istable(lua, -1)) {
+        lua_pop(lua, 1);
+        if (luaL_loadbufferx(lua, layoutChunk, sizeof(layoutChunk), "@hyprshelf.lua", "t") != LUA_OK ||
+            luaL_loadbufferx(lua, modelChunk, sizeof(modelChunk), "@shelf/model.lua", "t") != LUA_OK)
+            return lua_error(lua);
+        lua_call(lua, 0, 1);
+        lua_call(lua, 1, 1);
+    }
+    lua_getfield(lua, -1, action);
+    lua_call(lua, 0, 1);
+    return 1;
+}
+
 constexpr std::pair<const char*, PLUGIN_LUA_FN> luaBindings[]{
+    {"toggle", [](lua_State* lua) { return shelfAction(lua, "toggle"); }},
+    {"join", [](lua_State* lua) { return shelfAction(lua, "join"); }},
+    {"split", [](lua_State* lua) { return shelfAction(lua, "split"); }},
+    {"shelve", [](lua_State* lua) { return shelfAction(lua, "shelve"); }},
     {"set", luaSet},
     {"stage", luaStage},
     {"clear", luaClear},

@@ -1,0 +1,9 @@
+[repository]
+name = "hyprshelf"
+authors = ["izantech"]
+
+[hyprshelf]
+description = "Per-workspace stage and shelf with live Wayland previews"
+authors = ["izantech"]
+build = ["make -C native"]
+output = "native/hyprshelf.so"
