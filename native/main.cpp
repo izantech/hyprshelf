@@ -1366,7 +1366,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE pluginHandle) {
     lockScreen = g_pSessionLockManager->m_events.lock.listen(cancelGesture);
     workspaceChanged = Event::bus()->m_events.workspace.active.listen([](PHLWORKSPACE) { workspaceVisibilityChanged(); });
     specialChanged = Event::bus()->m_events.workspace.specialActive.listen([](PHLWORKSPACE, PHLMONITOR) { workspaceVisibilityChanged(); });
-    return {"hyprshelf", "Full-size Wayland previews for HyprShelf", "HyprShelf", "0.1"};
+    return {"hyprshelf", "Full-size Wayland previews for HyprShelf", "izantech", "0.1"};
 }
 
 APICALL EXPORT void PLUGIN_EXIT() {
