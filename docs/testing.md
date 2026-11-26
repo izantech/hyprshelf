@@ -13,9 +13,11 @@ parent="$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
 plugin="$PWD/native/hyprshelf.so"
 python tests/milestone-1.py "$parent"
 make -C native
-python tests/groups.py "$parent" --plugin "$plugin"
-python tests/preview.py "$parent" --plugin "$plugin" --scale 1.6
+python tests/groups.py "$parent" --plugin "$plugin" --packaged
+python tests/preview.py "$parent" --plugin "$plugin" --packaged --scale 1.6
 ```
+
+`--packaged` starts the nested compositor with the Lua code embedded in the plugin and uses the public `hl.plugin.hyprshelf` actions.
 
 | Fixture in [tests](../tests/) | What it checks |
 | --- | --- |
@@ -33,4 +35,4 @@ The plugin checks the Hyprland revision and plugin ABI hash at load time. Inspec
 
 Run the Lua-only swap test first. Build against the reviewed headers, load and unload the plugin in a nested compositor, then repeat the browser, group, input and desktop checks. Compare drag hit targets and rendered boundaries at both integer and fractional scale.
 
-[Native setup and pinned revision](setup.md#enable-native-previews) · [Documentation index](README.md)
+[Native setup and pinned revision](setup.md#install-with-hyprpm) · [Documentation index](README.md)

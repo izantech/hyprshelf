@@ -7,6 +7,7 @@ Start with the [documentation index](docs/README.md). The [README](README.md) is
 | Membership, slot order, normalized frames, drop decisions | [Model](shelf/model.lua) | `lua tests/model.lua`, then the group fixture |
 | Workspace rules, relayout, focus, tags, Lua bindings | [Layout adapter](hyprshelf.lua) | Three-window and desktop fixtures |
 | Client sizing, damage, input, drag overlays | [Native plugin](native/main.cpp) | Build the plugin and run the affected nested fixtures at scales 1 and 1.6 |
+| HyprPM install and plugin entry points | [Manifest](hyprpm.toml) and [native plugin](native/main.cpp) | Build from a clean checkout and test plugin bindings in a nested session |
 
 Keep the model independent of Hyprland. Use stable window IDs for membership and native addresses at the plugin boundary. A projected drop and its committed drop should use the same model transition. Keep the Lua-only path functional.
 

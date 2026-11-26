@@ -1,7 +1,9 @@
-local shelf = require("../hyprshelf.lua")
+local shelf
 if os.getenv("HYPRSHELF_PREVIEWS") == "1" then
     local directory = debug.getinfo(1, "S").source:match("^@(.*/)")
     hl.plugin.load(directory .. "../native/hyprshelf.so")
+else
+    shelf = require("../hyprshelf.lua")
 end
 
 hl.monitor({ output = "", mode = "preferred", position = "auto", scale = 1 })
@@ -23,9 +25,16 @@ hl.on("hyprland.start", function()
     end
 end)
 
-hl.bind("CTRL + ALT + S", shelf.toggle)
-hl.bind("CTRL + mouse:272", shelf.join, { non_consuming = true })
-hl.bind("CTRL + ALT + G", shelf.split)
-hl.bind("CTRL + ALT + H", shelf.shelve)
+local function action(name)
+    return function()
+        local actions = shelf or hl.plugin.hyprshelf
+        actions[name]()
+    end
+end
+
+hl.bind("CTRL + ALT + S", action("toggle"))
+hl.bind("CTRL + mouse:272", action("join"), { non_consuming = true })
+hl.bind("CTRL + ALT + G", action("split"))
+hl.bind("CTRL + ALT + H", action("shelve"))
 hl.bind("CTRL + ALT + Return", hl.dsp.exec_cmd("kitty"))
 hl.bind("CTRL + ALT + Escape", hl.dsp.exit())

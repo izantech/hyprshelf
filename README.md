@@ -4,6 +4,25 @@ HyprShelf gives a Hyprland workspace a stage for the windows you are using and a
 
 Turn Shelf on independently in each workspace. The strip stays reserved while Shelf is on, even with a single window. Toggle it off to return to the previous layout. Hyprland rebuilds that layout's tile tree.
 
+## Install with HyprPM
+
+HyprShelf supports Hyprland **0.57.2** at revision `11cbc6c`.
+
+```sh
+hyprpm update
+hyprpm add https://github.com/izantech/hyprshelf
+hyprpm enable hyprshelf
+hyprpm reload
+```
+
+Bind the workspace toggle in your Hyprland Lua configuration.
+
+```lua
+hl.bind("CTRL + ALT + S", function() hl.plugin.hyprshelf.toggle() end)
+```
+
+See [setup and controls](docs/setup.md) for build dependencies, startup and the other bindings.
+
 ## Try the demo
 
 From the repository root in an existing Wayland session, start the nested demo with Hyprland 0.57.2, Kitty and Bash.
@@ -25,7 +44,7 @@ Three terminals open. Focus A and press **Ctrl+Alt+S**. Click B, then C. Each cl
 | Ctrl+Alt+H | Move the focused stage window to the shelf |
 | Ctrl+Alt+Return | Open another terminal |
 
-The Lua layout resizes applications to fit their cards. The optional native plugin keeps Wayland previews live at their stage viewport size, consumes the selection click and adds drag gestures. Use it to drag cards onto the stage, rearrange the shelf, or move a stage window back to the strip.
+The demo runs the Lua layout by default and resizes applications to fit their cards. The HyprPM plugin keeps Wayland previews live at their stage viewport size, consumes the selection click and adds drag gestures. Use it to drag cards onto the stage, rearrange the shelf, or move a stage window back to the strip.
 
 [Set up Shelf in your own session](docs/setup.md) · [Documentation index](docs/README.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 
