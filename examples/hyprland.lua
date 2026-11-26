@@ -1,4 +1,8 @@
 local shelf = require("../hyprshelf.lua")
+if os.getenv("HYPRSHELF_PREVIEWS") == "1" then
+    local directory = debug.getinfo(1, "S").source:match("^@(.*/)")
+    hl.plugin.load(directory .. "../native/hyprshelf.so")
+end
 
 hl.monitor({ output = "", mode = "preferred", position = "auto", scale = 1 })
 hl.config({

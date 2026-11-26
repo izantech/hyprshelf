@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>HyprShelf Preview</title>
+<style>
+    html, body { height: 100%; margin: 0; }
+    body { display: grid; grid-template-columns: 1fr 2fr 1fr; }
+    #left { background: #20e020; }
+    #right { background: #d020e0; }
+    #motion { animation: motion 1s step-end infinite; }
+    @keyframes motion {
+        0% { background: #2040f0; }
+        50% { background: #f0a020; }
+    }
+    @media (max-width: 260px) {
+        body { display: block; background: #e02020; }
+        body > div { display: none; }
+    }
+</style>
+<div id="left"></div>
+<div id="motion"></div>
+<div id="right"></div>
+<script>
+    let pointerDowns = 0;
+    let clicks = 0;
+
+    document.addEventListener("pointerdown", () => pointerDowns++);
+    document.addEventListener("click", () => clicks++);
+
+    setInterval(() => {
+        const metrics = new URLSearchParams({
+            width: innerWidth,
+            height: innerHeight,
+            pointerDowns,
+            clicks,
+        });
+        fetch("/metrics?" + metrics, { cache: "no-store" });
+    }, 100);
+</script>
+</html>
