@@ -168,10 +168,15 @@ def test(session, server, pointer):
         _, _, unloaded = session.snapshot("Plugin unloaded")
         assert unloaded.keys() == enabled.keys(), unloaded
         assert all("hyprshelf-card" not in client["tags"] for client in session.clients().values())
-        session.toggle()
-        layout, focus, fallback = session.snapshot("Shelf re-enabled in Lua")
-        assert layout == "lua:hyprshelf" and focus == "C" and fallback[TITLE][0] < fallback["C"][0], fallback
-        session.wait_for("Lua preview after unloading", lambda: card_frame({"narrow"}))
+        if options.packaged:
+            assert session.ctl("plugin", "load", str(plugin)) == "ok"
+            session.toggle()
+            session.wait_for("live preview after reloading", lambda: card_frame({"left", "blue", "right"}))
+        else:
+            session.toggle()
+            layout, focus, fallback = session.snapshot("Shelf re-enabled in Lua")
+            assert layout == "lua:hyprshelf" and focus == "C" and fallback[TITLE][0] < fallback["C"][0], fallback
+            session.wait_for("Lua preview after unloading", lambda: card_frame({"narrow"}))
 
     session.toggle()
     layout, _, restored = session.snapshot("Shelf disabled")

@@ -259,7 +259,7 @@ hl.animation({leaf="windows", enabled=true, speed=3, spring="test-spring", style
             visible.append((changed - released) / 1e6)
             settled.append((final_frame - released) / 1e6)
             intervals.extend((t1 - t0) / 1e6 for t0, t1 in zip(post_release, post_release[1:]))
-        session.evaluate("package.loaded.hyprshelf.shelve()")
+        session.evaluate(f"{session.shelf}.shelve()")
         session.wait_for("B returned to the strip", lambda: "hyprshelf-card" in session.clients()["B"]["tags"])
         time.sleep(0.45)
 

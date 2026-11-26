@@ -19,6 +19,7 @@ def add_session_options(parser):
     parser.add_argument("--wlrctl", default="wlrctl", help="Path to the wlrctl executable")
     parser.add_argument("--wtype", default="wtype", help="Path to the wtype executable")
     parser.add_argument("--scale", type=float, default=1, help="Scale for the nested output")
+    parser.add_argument("--packaged", action="store_true", help="Use the native plugin's bundled Lua")
 
 
 def parse_options(parser):
@@ -28,6 +29,8 @@ def parse_options(parser):
     args.parent = args.parent.resolve()
     if not args.parent.is_socket():
         parser.error(f"Wayland socket does not exist: {args.parent}")
+    if args.packaged and not getattr(args, "plugin", None):
+        parser.error("--packaged requires --plugin")
     return args
 
 
@@ -75,9 +78,14 @@ class HyprlandSession:
         self.temporary = tempfile.TemporaryDirectory(prefix="hyprshelf-")
         self.runtime = Path(self.temporary.name)
         config = self.runtime / "hyprland.lua"
+        source = json.dumps(str(ROOT / "hyprshelf.lua"), ensure_ascii=False)
+        shelf_setup = (
+            'hl.bind("CTRL + ALT + S", function() hl.plugin.hyprshelf.toggle() end)'
+            if self.options.packaged else f"require({source})"
+        )
         config.write_text(
             f"""
-local shelf = require({json.dumps(str(ROOT / 'hyprshelf.lua'), ensure_ascii=False)})
+{shelf_setup}
 hl.monitor({{ output = "", mode = "preferred", position = "0x0", scale = {self.options.scale} }})
 hl.config({{
     general = {{ layout = "dwindle" }},
@@ -85,11 +93,8 @@ hl.config({{
     xwayland = {{ enabled = false }},
     misc = {{ initial_workspace_tracking = 0, disable_autoreload = true }},
     debug = {{ disable_scale_checks = true }},
-    input = {{ follow_mouse = 1 }},
+    input = {{ follow_mouse = 1, resolve_binds_by_sym = true }},
 }})
-function test_toggle()
-    shelf.toggle()
-end
 """
         )
         self.env = os.environ.copy()
@@ -106,7 +111,10 @@ end
             SEATD_SOCK=str(self.runtime / "unused-seatd.sock"),
             NO_AT_BRIDGE="1",
         )
-        self.process = self.spawn("hyprland", "Hyprland", "--config", str(config))
+        self.process = self.spawn(
+            "hyprland", "Hyprland", "--config", str(config),
+            cwd=self.runtime if self.options.packaged else None,
+        )
         isolated = self.wait_for("isolated Hyprland socket", self.instance)
         self.env["HYPRLAND_INSTANCE_SIGNATURE"] = isolated["instance"]
         self.env["WAYLAND_DISPLAY"] = isolated["wl_socket"]
@@ -142,9 +150,9 @@ end
             time.sleep(0.05)
         raise RuntimeError(f"Timed out waiting for {description}")
 
-    def spawn(self, label, *args):
+    def spawn(self, label, *args, cwd=None):
         with (self.runtime / f"{label}.log").open("w") as log:
-            process = subprocess.Popen(args, env=self.env, stdout=log, stderr=subprocess.STDOUT)
+            process = subprocess.Popen(args, cwd=cwd, env=self.env, stdout=log, stderr=subprocess.STDOUT)
         self.children.append(process)
         return process
 
@@ -188,7 +196,11 @@ end
         self.run(self.options.wlrctl, "pointer", "click", "left")
 
     def toggle(self):
-        self.evaluate("test_toggle()")
+        self.evaluate(f"{self.shelf}.toggle()")
+
+    @property
+    def shelf(self):
+        return "hl.plugin.hyprshelf" if self.options.packaged else "package.loaded.hyprshelf"
 
     def snapshot(self, description):
         geometry = self.positions()

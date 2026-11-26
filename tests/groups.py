@@ -37,6 +37,10 @@ def join_card(session, title):
         session.click()
 
 
+def press_toggle_binding(session):
+    session.run(session.options.wtype, "-M", "ctrl", "-M", "alt", "-k", "s", "-m", "alt", "-m", "ctrl")
+
+
 def test(session):
     plugin = session.options.plugin
     if plugin:
@@ -51,7 +55,10 @@ def test(session):
     session.clear_maximized_windows()
     session.move_inside(session.clients()["A"])
     session.click()
-    session.toggle()
+    if session.options.packaged:
+        press_toggle_binding(session)
+    else:
+        session.toggle()
     enabled = wait_roles(session, "Shelf enabled", {"B", "C"}, "A")
     axis = int(enabled["A"][3] > enabled["A"][2])
 
@@ -81,7 +88,7 @@ def test(session):
     session.click()
     wait_roles(session, "Group shelved for splitting", {"A", "B"}, "C")
     session.move_inside(session.clients()["B"])
-    session.evaluate("package.loaded.hyprshelf.split()")
+    session.evaluate(f"{session.shelf}.split()")
     split = session.wait_for("two singleton card slots", lambda: split_geometry(session))
     assert split["A"][1] < split["B"][1], split
     session.snapshot("Group split in place")
@@ -111,7 +118,11 @@ def test(session):
             drag(session, center(resized["A"]), center(resized["B"]))
         wait_roles(session, "A dragged from stage onto strip", {"A", "B"}, "C")
 
-    join_card(session, "A")
+    if session.options.packaged:
+        session.move_inside(session.clients()["A"])
+        session.evaluate(f"{session.shelf}.join()")
+    else:
+        join_card(session, "A")
     wait_roles(session, "C and A joined", {"B"}, "A")
     session.move_inside(session.clients()["B"])
     session.click()
@@ -129,6 +140,13 @@ def test(session):
     layout, _, windows = session.snapshot("Shelf disabled")
     assert layout == "dwindle" and set(windows) == {"A", "B", "C"}, (layout, windows)
     assert not session.card_titles()
+
+    if session.options.packaged:
+        assert session.ctl("reload") == "ok"
+        assert not session.ctl("configerrors")
+        focused = session.focus()
+        press_toggle_binding(session)
+        wait_roles(session, "Shelf enabled with hotkey after reload", set(windows) - {focused}, focused)
 
 
 def split_geometry(session):
