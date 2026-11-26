@@ -23,6 +23,14 @@ def assert_adjacent(first, second, axis, tolerance=0):
     assert abs(first[cross + 2] - second[cross + 2]) <= tolerance, (first, second)
 
 
+def drag(session, start, end, button=272):
+    with VirtualPointer(session) as pointer:
+        pointer.move(*start)
+        pointer.button(button, True)
+        pointer.move(*end)
+        pointer.button(button, False)
+
+
 def join_card(session, title):
     session.move_inside(session.clients()[title])
     with hold_modifier(session, "ctrl", "Control_L"):
@@ -30,7 +38,12 @@ def join_card(session, title):
 
 
 def test(session):
-    session.evaluate('hl.bind("CTRL + mouse:272", package.loaded.hyprshelf.join, {non_consuming=true})')
+    plugin = session.options.plugin
+    if plugin:
+        result = session.ctl("plugin", "load", str(plugin.resolve()))
+        assert result == "ok", result
+    else:
+        session.evaluate('hl.bind("CTRL + mouse:272", package.loaded.hyprshelf.join, {non_consuming=true})')
     session.evaluate('hl.on("input.keyboard.key", function(_, _, state) if state == 1 then test_modifier_seen = true end end)')
 
     for title in ("A", "B", "C"):
@@ -72,6 +85,32 @@ def test(session):
     split = session.wait_for("two singleton card slots", lambda: split_geometry(session))
     assert split["A"][1] < split["B"][1], split
     session.snapshot("Group split in place")
+
+    if plugin:
+        x, y = center(split["A"])
+        drag(session, center(split["B"]), (x, y - 12))
+        session.wait_for("B reordered before A", lambda: session.clients()["B"]["at"][1] < session.clients()["A"]["at"][1])
+        session.snapshot("B reordered before A")
+
+        drag(session, center(rectangle(session.clients()["A"])), center(split["C"]))
+        dropped = wait_roles(session, "A dropped onto the stage with C", {"B"}, "A")
+        assert_adjacent(dropped["C"], dropped["A"], axis, tolerance=2)
+
+        x, y, w, h = dropped["C"]
+        strip_x = center(dropped["B"])[0]
+        start = (x + w - 10, y + h // 2) if axis == 0 else (x + w // 2, y + h - 10)
+        end = (strip_x, start[1]) if axis == 0 else (strip_x, start[1] - h // 2)
+        with hold_modifier(session, "logo", "Super_L"):
+            drag(session, start, end, button=273)
+        session.wait_for("shared group boundary resized", lambda: rectangle(session.clients()["C"])[extent] < dropped["C"][extent])
+        resized = wait_roles(session, "Resize ending over strip kept the group on stage", {"B"})
+        assert_adjacent(resized["C"], resized["A"], axis, tolerance=2)
+        assert resized["A"][extent] > dropped["A"][extent]
+
+        with hold_modifier(session, "logo", "Super_L"):
+            drag(session, center(resized["A"]), center(resized["B"]))
+        wait_roles(session, "A dragged from stage onto strip", {"A", "B"}, "C")
+
     join_card(session, "A")
     wait_roles(session, "C and A joined", {"B"}, "A")
     session.move_inside(session.clients()["B"])
@@ -101,6 +140,7 @@ def split_geometry(session):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Verify tiled groups and pointer gestures in nested Hyprland.")
     add_session_options(parser)
+    parser.add_argument("--plugin", type=Path, help="Load the native plugin and test its drag and resize gestures")
     with HyprlandSession(parse_options(parser)) as session:
         test(session)
     print("PASS")

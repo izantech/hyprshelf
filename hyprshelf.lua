@@ -12,6 +12,7 @@ local refresh_message = "hyprshelf-refresh"
 local enabled = {}
 local rules = {}
 local Shelf = {}
+local gesture
 
 local focus_keybind = 1 << 1
 local focus_dispatch = 1 << 2
@@ -51,21 +52,56 @@ local function renderer()
     if plugin and plugin.loaded then return plugin end
 end
 
-local function place_card(target, box, full_width, full_height, plugin)
-    if not plugin then
+local function same_box(first, second)
+    return first.x == second.x and first.y == second.y and first.w == second.w and first.h == second.h
+end
+
+local function reuse_placement(entry, id, box, width, height, grouped, native)
+    local previous = entry.placements[id]
+    -- Compositor relayouts can change gaps while keeping the same outer boxes.
+    return entry.refreshing and previous and same_box(previous.box, box)
+        and previous.width == width and previous.height == height
+        and previous.grouped == grouped and previous.native == native
+end
+
+local function predicted_content(plugin, window, box)
+    if plugin.content_box then
+        return plugin.content_box(window.address, box.x, box.y, box.w, box.h)
+    end
+end
+
+local function fitted_card_box(box, width, height, full_width, full_height)
+    local scale = math.min(width / full_width, height / full_height)
+    if scale <= 0 then return box end
+    local dx = math.max(0, width - full_width * scale)
+    local dy = math.max(0, height - full_height * scale)
+    if dx >= 1 or dy >= 1 then
+        return { x = box.x + dx / 2, y = box.y + dy / 2, w = box.w - dx, h = box.h - dy }
+    end
+    return box
+end
+
+local function predicted_card_box(plugin, window, box, width, height, known_live)
+    local content, live = predicted_content(plugin, window, box)
+    if content and width and (known_live or live) then
+        return fitted_card_box(box, content.w, content.h, width, height), content
+    end
+    return box, content
+end
+
+local function place_card(target, window, box, full_width, full_height, plugin)
+    if not plugin or not plugin.set(window.address, full_width, full_height) then
         target:place(box)
         return
     end
-    local live = plugin.set(target.window.address, full_width, full_height)
-    target:place(box)
-    if not live then return end
-    local size = target.window.size
-    local scale = math.min(size.x / full_width, size.y / full_height)
-    if scale <= 0 then return end
-    local dx = math.max(0, size.x - full_width * scale)
-    local dy = math.max(0, size.y - full_height * scale)
-    if dx >= 1 or dy >= 1 then
-        target:place({ x = box.x + dx / 2, y = box.y + dy / 2, w = box.w - dx, h = box.h - dy })
+    local fitted, content = predicted_card_box(plugin, window, box, full_width, full_height, true)
+    target:place(fitted)
+    if content then return end
+
+    local size = window.size
+    fitted = fitted_card_box(box, size.x, size.y, full_width, full_height)
+    if fitted ~= box then
+        target:place(fitted)
     end
 end
 
@@ -73,6 +109,41 @@ local function fit_group(slot, stage)
     local scale = math.min(slot.w / stage.w, slot.h / stage.h)
     local w, h = stage.w * scale, stage.h * scale
     return { x = slot.x + (slot.w - w) / 2, y = slot.y + (slot.h - h) / 2, w = w, h = h }
+end
+
+local function card_boxes(card, slot, stage, plugin)
+    if plugin and #card.members > 1 then
+        slot = fit_group(slot, stage)
+    end
+    return model.placements(card, slot)
+end
+
+local function card_viewport(entry, plugin, window, card, id, restored, area, active_id)
+    local content = predicted_content(plugin, window, restored)
+    if content then
+        return math.max(1, content.w), math.max(1, content.h)
+    end
+    local saved = entry.stage_sizes[id]
+    if saved and saved.set == card and saved.count == #card.members and same_box(saved.area, area) then
+        return math.max(1, saved.w), math.max(1, saved.h)
+    end
+    local reference = saved or entry.stage_sizes[active_id]
+    local inset_w, inset_h = 0, 0
+    if reference then
+        inset_w, inset_h = reference.inset_w, reference.inset_h
+    end
+    return math.max(1, restored.w - inset_w), math.max(1, restored.h - inset_h)
+end
+
+local function refresh_held_projection(entry)
+    local press = gesture
+    if not press or press.entry ~= entry or not press.pointer_x or press.pending then return end
+    press.pending = true
+    hl.timer(function()
+        if gesture ~= press then return end
+        press.pending = nil
+        Shelf.pointer_motion(press.address, press.pointer_x, press.pointer_y, 0, 272)
+    end, { timeout = 1, type = "oneshot" })
 end
 
 hl.window_rule({
@@ -87,12 +158,13 @@ hl.layout.register("hyprshelf", {
         local workspace
         for _, target in ipairs(ctx.targets) do
             local window = target.window
-            if is_eligible(window) and window.workspace then
-                local id = window.stable_id
+            local id = is_eligible(window)
+            local member_workspace = id and window.workspace
+            if member_workspace then
                 ids[#ids + 1] = id
                 targets[id] = target
                 windows[id] = window
-                workspace = window.workspace
+                workspace = member_workspace
             end
         end
 
@@ -104,39 +176,57 @@ hl.layout.register("hyprshelf", {
             return
         end
 
-        table.sort(ids)
-        if workspace.tiled_layout == entry.previous_layout then
-            -- Hyprland adds the existing targets one by one when changing layouts.
-            entry.state = model.new()
+        local same_members = entry.refreshing and #ids == entry.window_count
+        if same_members then
+            for _, id in ipairs(ids) do
+                if not entry.windows[id] then
+                    same_members = false
+                    break
+                end
+            end
         end
-        model.reconcile(entry.state, ids, entry.initial_focus)
-        local stage, cards = model.geometry(ctx.area, #entry.state.cards)
+        if not same_members then
+            table.sort(ids)
+            if workspace.tiled_layout == entry.previous_layout then
+                -- Hyprland adds the existing targets one by one when changing layouts.
+                entry.state = model.new()
+            end
+            model.reconcile(entry.state, ids, entry.initial_focus)
+        end
+        local area = ctx.area
+        local stage, cards = model.geometry(area, #entry.state.cards)
         local plugin = renderer()
+        local native = plugin ~= nil
         local stage_boxes = model.placements(entry.state.stage, stage)
         local stage_window = windows[entry.state.stage.focus]
         local next_cards = {}
+        local stage_count = #entry.state.stage.members
+        local grouped = stage_count > 1
         for _, id in ipairs(entry.state.stage.members) do
-            if plugin then plugin.stage(windows[id].address, #entry.state.stage.members > 1) end
-            targets[id]:place(stage_boxes[id])
-            local size = windows[id].size
-            entry.stage_sizes[id] = { set = entry.state.stage, w = size.x, h = size.y,
-                inset_w = stage_boxes[id].w - size.x, inset_h = stage_boxes[id].h - size.y,
-                area_w = ctx.area.w, area_h = ctx.area.h, count = #entry.state.stage.members }
+            local box = stage_boxes[id]
+            local saved = entry.stage_sizes[id]
+            if not saved or not reuse_placement(entry, id, box, nil, nil, grouped, native) then
+                if plugin then plugin.stage(windows[id].address, grouped) end
+                targets[id]:place(box)
+                local size = windows[id].size
+                saved = { w = size.x, h = size.y, inset_w = box.w - size.x, inset_h = box.h - size.y }
+                entry.stage_sizes[id] = saved
+                entry.placements[id] = { box = box, grouped = grouped, native = native }
+            end
+            saved.set, saved.area, saved.count = entry.state.stage, area, stage_count
         end
         for slot, card in ipairs(entry.state.cards) do
-            local bounds = cards[slot]
-            if plugin and #card.members > 1 then bounds = fit_group(bounds, stage) end
-            local boxes = model.placements(card, bounds)
-            local restored = model.placements(card, stage)
+            local boxes = card_boxes(card, cards[slot], stage, plugin)
+            local restored = plugin and model.placements(card, stage)
             for _, id in ipairs(card.members) do
-                local saved = entry.stage_sizes[id]
-                local reference = saved or entry.stage_sizes[entry.state.stage.focus]
-                local w, h = restored[id].w - reference.inset_w, restored[id].h - reference.inset_h
-                if saved and saved.set == card and saved.count == #card.members
-                    and saved.area_w == ctx.area.w and saved.area_h == ctx.area.h then
-                    w, h = saved.w, saved.h
+                local w, h
+                if native then
+                    w, h = card_viewport(entry, plugin, windows[id], card, id, restored[id], area, entry.state.stage.focus)
                 end
-                place_card(targets[id], boxes[id], math.max(1, w), math.max(1, h), plugin)
+                if not reuse_placement(entry, id, boxes[id], w, h, nil, native) then
+                    place_card(targets[id], windows[id], boxes[id], w, h, plugin)
+                    entry.placements[id] = { box = boxes[id], width = w, height = h, native = native }
+                end
                 next_cards[id] = windows[id]
                 if not entry.cards[id] then tag_card(windows[id], true) end
             end
@@ -147,11 +237,13 @@ hl.layout.register("hyprshelf", {
         for id, window in pairs(entry.windows) do
             if not windows[id] then
                 entry.stage_sizes[id] = nil
+                entry.placements[id] = nil
                 if plugin and window.mapped and window.workspace == workspace then plugin.clear(window.address) end
             end
         end
-        entry.area, entry.stage_area, entry.slots = ctx.area, stage, cards
-        entry.stage_window, entry.windows, entry.cards = stage_window, windows, next_cards
+        entry.area, entry.stage_area, entry.slots = area, stage, cards
+        entry.stage_window, entry.windows, entry.cards, entry.window_count = stage_window, windows, next_cards, #ids
+        refresh_held_projection(entry)
     end,
 
     layout_msg = function(_, message)
@@ -159,8 +251,23 @@ hl.layout.register("hyprshelf", {
     end,
 })
 
+local function hide_drop_preview(press)
+    if not press or not press.plan then return end
+    press.plan = nil
+    local plugin = renderer()
+    if plugin and plugin.project then
+        plugin.preview()
+        plugin.vacancy()
+        plugin.project({})
+    end
+end
+
 local function disable(key, entry)
     enabled[key] = nil
+    if gesture and gesture.entry == entry then
+        hide_drop_preview(gesture)
+        gesture = nil
+    end
     local plugin = renderer()
     if plugin then
         for _, window in pairs(entry.windows) do
@@ -170,7 +277,7 @@ local function disable(key, entry)
     for _, window in pairs(entry.cards) do
         tag_card(window, false)
     end
-    entry.rule:set_enabled(false)
+    rules[key]:set_enabled(false)
 end
 
 local function discard_removed_workspaces()
@@ -216,7 +323,8 @@ local function reconcile_departure(window, destination)
                             entry.state = model.new()
                             entry.initial_focus = nil
                             entry.stage_window = nil
-                            entry.windows, entry.cards, entry.stage_sizes = {}, {}, {}
+                            entry.windows, entry.cards, entry.stage_sizes, entry.placements = {}, {}, {}, {}
+                            entry.window_count = 0
                         elseif refocus and entry.stage_window ~= hl.get_active_window()
                             and workspace == hl.get_active_workspace() and not hl.get_active_special_workspace()
                             and not workspace.has_fullscreen and is_eligible(entry.stage_window) then
@@ -246,7 +354,9 @@ local function refresh(entry, changed)
     if hl.get_active_workspace() ~= entry.workspace then
         hl.dispatch(hl.dsp.focus({ workspace = selector(entry.workspace) }))
     end
+    entry.refreshing = true
     hl.dispatch(hl.dsp.layout(refresh_message))
+    entry.refreshing = nil
     local focus = entry.windows[entry.state.stage.focus]
     if is_eligible(focus) and hl.get_active_window() ~= focus then
         local plugin = renderer()
@@ -274,7 +384,10 @@ end
 
 function Shelf.join()
     local entry = visible_entry(hl.get_monitor_at_cursor())
-    return entry and refresh(entry, model.join(entry.state, card_at_pointer(entry), entry.stage_area))
+    local id = entry and card_at_pointer(entry)
+    if id then
+        return refresh(entry, model.join(entry.state, id, entry.stage_area))
+    end
 end
 
 function Shelf.split()
@@ -287,7 +400,117 @@ function Shelf.shelve()
     return entry and window and refresh(entry, model.shelve(entry.state, window.stable_id))
 end
 
-local gesture
+local function intersects(first, second)
+    return first.x < second.x + second.w and second.x < first.x + first.w
+        and first.y < second.y + second.h and second.y < first.y + first.h
+end
+
+local function union(first, second)
+    if not first then return second end
+    local x, y = math.min(first.x, second.x), math.min(first.y, second.y)
+    local right = math.max(first.x + first.w, second.x + second.w)
+    local bottom = math.max(first.y + first.h, second.y + second.h)
+    return { x = x, y = y, w = right - x, h = bottom - y }
+end
+
+local function current_content(window)
+    local at, size = window.at, window.size
+    if at and size then
+        return { x = at.x, y = at.y, w = size.x, h = size.y }
+    end
+end
+
+local function project_window(preview, entry, plugin, id, box, focused, width, height)
+    local window, previous = entry.windows[id], entry.placements[id]
+    if not window or not previous then return end
+    local current = current_content(window)
+    if not current then return end
+    local fitted, content = predicted_card_box(plugin, window, box, width, height)
+    if fitted ~= box then
+        content = predicted_content(plugin, window, fitted) or content
+    end
+    content = content or {
+        x = box.x + current.x - previous.box.x,
+        y = box.y + current.y - previous.box.y,
+        w = math.max(1, box.w + current.w - previous.box.w),
+        h = math.max(1, box.h + current.h - previous.box.h),
+    }
+    if preview.moved[id] then
+        preview.target = union(preview.target, content)
+        preview.targets[#preview.targets + 1] = { window.address, content.x, content.y, content.w, content.h, focused }
+    end
+    if id == preview.dragged then return end
+    if preview.vacancy and intersects(preview.vacancy, content) then
+        preview.vacancy = nil
+    end
+    if not same_box(current, content) or focused ~= (preview.active == window) then
+        preview.rows[#preview.rows + 1] = { window.address, content.x, content.y, content.w, content.h, focused }
+    end
+end
+
+function Shelf.pointer_motion(address, x, y, _, button)
+    local press = gesture
+    if not press or press.address ~= address or button ~= 272 then return end
+    press.pointer_x, press.pointer_y = x, y
+    local plugin = renderer()
+    if not plugin or not plugin.project then return end
+    local entry, id = press.entry, press.id
+    if visible_entry(hl.get_monitor_at(x, y)) ~= entry or not entry.windows[id] then
+        hide_drop_preview(press)
+        return
+    end
+    local plan = model.drop_target(entry.state, id, x, y, entry.area, entry.stage_area, entry.slots)
+    if not plan then
+        hide_drop_preview(press)
+        return
+    end
+    local previous = press.plan
+    if previous and press.area == entry.area and press.focus == entry.state.stage.focus and previous.action == plan.action
+        and previous.slot == plan.slot and previous.source == plan.source then
+        return
+    end
+    local projected, stage, cards, target, vacancy = model.project_drop(
+        entry.state, id, entry.area, entry.stage_area, entry.slots, plan)
+    local dragged_members = plan.source and entry.state.cards[plan.source].members or { id }
+    local preview = { moved = {}, dragged = id, active = hl.get_active_window(), rows = {}, targets = {} }
+    for _, member in ipairs(dragged_members) do
+        preview.moved[member] = true
+        local window = entry.windows[member]
+        local content = window and current_content(window)
+        if content then preview.vacancy = union(preview.vacancy, content) end
+    end
+    preview.vacancy = preview.vacancy or vacancy
+    local focus = projected.stage.focus
+    for member, box in pairs(model.placements(projected.stage, stage)) do
+        project_window(preview, entry, plugin, member, box, member == focus)
+    end
+    for slot, card in ipairs(projected.cards) do
+        local restored = model.placements(card, stage)
+        for member, box in pairs(card_boxes(card, cards[slot], stage, plugin)) do
+            local window = entry.windows[member]
+            if window then
+                local width, height = card_viewport(entry, plugin, window, card, member, restored[member], entry.area, focus)
+                project_window(preview, entry, plugin, member, box, false, width, height)
+            end
+        end
+    end
+    target = preview.target or target
+    vacancy = preview.vacancy
+    if plugin.preview_boxes and #preview.targets > 0 then
+        plugin.preview_boxes(preview.targets)
+    else
+        plugin.preview(target.x, target.y, target.w, target.h, address, focus == id)
+    end
+    if vacancy then
+        plugin.vacancy(vacancy.x, vacancy.y, vacancy.w, vacancy.h)
+    else
+        plugin.vacancy()
+    end
+    plugin.project(preview.rows)
+    press.plan, press.area = plan, entry.area
+    press.focus = entry.state.stage.focus
+end
+
 function Shelf.pointer_button(address, pressed, x, y, modifiers, moved, button)
     if pressed then
         gesture = nil
@@ -295,7 +518,10 @@ function Shelf.pointer_button(address, pressed, x, y, modifiers, moved, button)
         if not entry then return end
         for id, window in pairs(entry.windows) do
             if window.address == address then
-                gesture = { entry = entry, address = address, id = id, ctrl = modifiers & 4 ~= 0 }
+                local pos, size = window.at, window.size
+                gesture = { entry = entry, address = address, id = id, x = x, y = y, ctrl = modifiers & 4 ~= 0,
+                    edge_x = x < pos.x + size.x / 2 and -1 or 1,
+                    edge_y = y < pos.y + size.y / 2 and -1 or 1 }
                 break
             end
         end
@@ -309,8 +535,12 @@ function Shelf.pointer_button(address, pressed, x, y, modifiers, moved, button)
     if visible_entry(hl.get_monitor_at(x, y)) ~= entry or not entry.windows[id] then return end
     local state = entry.state
     local changed
-    if moved then return end
-    if press.ctrl then
+    if button == 273 then
+        changed = moved and model.resize_stage(state, id, entry.stage_area, x - press.x, y - press.y,
+            press.edge_x, press.edge_y)
+    elseif moved then
+        changed = model.drop(state, id, x, y, entry.area, entry.stage_area, entry.slots)
+    elseif press.ctrl then
         changed = model.join(state, id, entry.stage_area)
     elseif model.is_card(state, id) then
         changed = model.promote(state, id)
@@ -389,6 +619,7 @@ function Shelf.toggle()
         cards = {},
         windows = {},
         stage_sizes = {},
+        placements = {},
     }
     enabled[key] = entry
     if not rules[key] then
@@ -397,7 +628,6 @@ function Shelf.toggle()
     else
         rules[key]:set_enabled(true)
     end
-    entry.rule = rules[key]
 end
 
 package.loaded.hyprshelf = Shelf
