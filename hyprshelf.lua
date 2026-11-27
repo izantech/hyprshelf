@@ -27,6 +27,24 @@ local function selector(workspace)
     return workspace.id and tostring(workspace.id) or "name:" .. workspace.addressable_name
 end
 
+local edges = { left = true, right = true, top = true, bottom = true }
+
+local function saved_edge(key)
+    local base = os.getenv("XDG_STATE_HOME") or ""
+    if base:sub(1, 1) ~= "/" then
+        local home = os.getenv("HOME")
+        if not home then return "left" end
+        base = home .. "/.local/state"
+    end
+    local encoded = key:gsub(".", function(byte) return ("%02x"):format(byte:byte()) end)
+    encoded = encoded:gsub(string.rep(".", 120), "%0/")
+    local file = io.open(base .. "/hyprshelf/" .. encoded .. ".edge", "r")
+    if not file then return "left" end
+    local edge = file:read(7)
+    file:close()
+    return edges[edge] and edge or "left"
+end
+
 local function get_entry(workspace)
     if not workspace or workspace.special or not workspace.addressable_name then
         return
@@ -115,6 +133,7 @@ local function fit_group(slot, stage)
 end
 
 local function card_boxes(card, slot, stage, plugin)
+    slot = slot.thumbnail
     if plugin and #card.members > 1 then
         slot = fit_group(slot, stage)
     end
@@ -136,6 +155,32 @@ local function card_viewport(entry, plugin, window, card, id, restored, area, ac
         inset_w, inset_h = reference.inset_w, reference.inset_h
     end
     return math.max(1, restored.w - inset_w), math.max(1, restored.h - inset_h)
+end
+
+local function publish_cards(entry, plugin, state, slots, strip, projected)
+    if not plugin or not plugin.labels then return end
+    local cards, labels = {}, {}
+    for index, card in ipairs(state.cards) do
+        local box = slots[index]
+        local item = { focus = card.focus, x = box.x, y = box.y, w = box.w, h = box.h, members = {} }
+        local label = box.label
+        local caption = { x = label.x, y = label.y, w = label.w, h = label.h, rows = label.rows, members = {} }
+        for _, id in ipairs(card.members) do
+            local address = entry.windows[id].address
+            item.members[#item.members + 1] = { id = id, address = address }
+            caption.members[#caption.members + 1] = address
+        end
+        cards[index], labels[index] = item, caption
+    end
+    plugin.labels(entry.key, labels, projected)
+    if strip then plugin.strip(entry.key, entry.edge, strip, cards) end
+end
+
+local function empty_strip(entry, area)
+    if not area then return end
+    entry.area = area
+    entry.stage_area, entry.slots, entry.strip = model.geometry(area, 0, entry.edge)
+    publish_cards(entry, renderer(), entry.state, entry.slots, entry.strip)
 end
 
 local function refresh_held_projection(entry)
@@ -171,6 +216,12 @@ hl.layout.register("hyprshelf", {
             end
         end
 
+        if not workspace and #ctx.targets == 0 then
+            local box = ctx.area
+            local monitor = hl.get_monitor_at(box.x + box.w / 2, box.y + box.h / 2)
+            local empty = monitor and get_entry(monitor.active_workspace)
+            if empty and not empty.state.stage then empty_strip(empty, box) end
+        end
         local entry = get_entry(workspace)
         if not entry then
             for index, target in ipairs(ctx.targets) do
@@ -197,8 +248,9 @@ hl.layout.register("hyprshelf", {
             model.reconcile(entry.state, ids, entry.initial_focus)
         end
         local area = ctx.area
-        local stage, cards = model.geometry(area, #entry.state.cards)
         local plugin = renderer()
+        local rows = plugin and plugin.labels and model.label_rows(entry.state) or 0
+        local stage, cards, strip = model.geometry(area, #entry.state.cards, entry.edge, rows)
         local native = plugin ~= nil
         local stage_boxes = model.placements(entry.state.stage, stage)
         local stage_window = windows[entry.state.stage.focus]
@@ -246,10 +298,22 @@ hl.layout.register("hyprshelf", {
         end
         entry.area, entry.stage_area, entry.slots = area, stage, cards
         entry.stage_window, entry.windows, entry.cards, entry.window_count = stage_window, windows, next_cards, #ids
+        entry.strip = strip
+        publish_cards(entry, plugin, entry.state, cards, strip)
         refresh_held_projection(entry)
     end,
 
-    layout_msg = function(_, message)
+    layout_msg = function(ctx, message)
+        if message == "togglesplit" then
+            for _, target in ipairs(ctx.targets) do
+                local entry = target.window and get_entry(target.window.workspace)
+                if entry then
+                    model.toggle_split(entry.state)
+                    break
+                end
+            end
+            return true
+        end
         return message == refresh_message
     end,
 })
@@ -262,6 +326,8 @@ local function hide_drop_preview(press)
         plugin.preview()
         plugin.vacancy()
         plugin.project({})
+        local entry = press.entry
+        if enabled[entry.key] then publish_cards(entry, plugin, entry.state, entry.slots) end
     end
 end
 
@@ -273,6 +339,8 @@ local function disable(key, entry)
     end
     local plugin = renderer()
     if plugin then
+        if plugin.strip then plugin.strip(key) end
+        if plugin.labels then plugin.labels(key, {}) end
         for _, window in pairs(entry.windows) do
             if window.mapped then plugin.clear(window.address) end
         end
@@ -328,6 +396,7 @@ local function reconcile_departure(window, destination)
                             entry.stage_window = nil
                             entry.windows, entry.cards, entry.stage_sizes, entry.placements = {}, {}, {}, {}
                             entry.window_count = 0
+                            empty_strip(entry, entry.area)
                         elseif refocus and entry.stage_window ~= hl.get_active_window()
                             and workspace == hl.get_active_workspace() and not hl.get_active_special_workspace()
                             and not workspace.has_fullscreen and is_eligible(entry.stage_window) then
@@ -381,6 +450,55 @@ local function card_at_pointer(entry)
                 and point.y >= pos.y and point.y < pos.y + size.y then
                 return id
             end
+        end
+        for index, slot in ipairs(entry.slots or {}) do
+            if point.x >= slot.x and point.x < slot.x + slot.w and point.y >= slot.y and point.y < slot.y + slot.h then
+                return entry.state.cards[index].focus
+            end
+        end
+    end
+end
+
+local function change_edge(entry, edge)
+    if not edges[edge] then return false end
+    if entry.edge == edge then return true end
+    local plugin = renderer()
+    if plugin and plugin.save_edge then plugin.save_edge(entry.key, edge) end
+    entry.edge = edge
+    if not entry.state.stage then empty_strip(entry, entry.area) end
+    return refresh(entry, true)
+end
+
+function Shelf.position(edge)
+    local entry = visible_entry(hl.get_active_monitor())
+    return entry and change_edge(entry, edge)
+end
+
+function Shelf.menu_action(key, action, ids, argument)
+    local entry = enabled[key]
+    if not entry or visible_entry(entry.workspace.monitor) ~= entry then return end
+    if #ids == 0 then
+        if action == "position" then change_edge(entry, argument) end
+        return
+    end
+    for _, card in ipairs(entry.state.cards) do
+        if #card.members == #ids and card.members[1] == ids[1] then
+            for index, id in ipairs(ids) do
+                local window = entry.windows[id]
+                if card.members[index] ~= id or not is_eligible(window) or window.workspace ~= entry.workspace then return end
+            end
+            if action == "position" then return change_edge(entry, argument) end
+            if action == "show" then return refresh(entry, model.promote(entry.state, card.focus)) end
+            if action == "join" then return refresh(entry, model.join(entry.state, card.focus, entry.stage_area)) end
+            if action == "split" then return refresh(entry, model.split(entry.state, card.focus)) end
+            if action == "close" or action == "close_group" then
+                for _, id in ipairs(ids) do
+                    if action == "close_group" or argument == id or (#ids == 1 and argument == nil) then
+                        hl.dispatch(hl.dsp.window.close({ window = entry.windows[id] }))
+                    end
+                end
+            end
+            return
         end
     end
 end
@@ -462,7 +580,7 @@ function Shelf.pointer_motion(address, x, y, _, button)
         hide_drop_preview(press)
         return
     end
-    local plan = model.drop_target(entry.state, id, x, y, entry.area, entry.stage_area, entry.slots)
+    local plan = model.drop_target(entry.state, id, x, y, entry.area, entry.stage_area, entry.slots, entry.edge)
     if not plan then
         hide_drop_preview(press)
         return
@@ -473,7 +591,8 @@ function Shelf.pointer_motion(address, x, y, _, button)
         return
     end
     local projected, stage, cards, target, vacancy = model.project_drop(
-        entry.state, id, entry.area, entry.stage_area, entry.slots, plan)
+        entry.state, id, entry.area, entry.stage_area, entry.slots, plan, entry.edge, plugin.labels ~= nil)
+    publish_cards(entry, plugin, projected, cards, nil, true)
     local dragged_members = plan.source and entry.state.cards[plan.source].members or { id }
     local preview = { moved = {}, dragged = id, active = hl.get_active_window(), rows = {}, targets = {} }
     for _, member in ipairs(dragged_members) do
@@ -542,13 +661,13 @@ function Shelf.pointer_button(address, pressed, x, y, modifiers, moved, button)
         changed = moved and model.resize_stage(state, id, entry.stage_area, x - press.x, y - press.y,
             press.edge_x, press.edge_y)
     elseif moved then
-        changed = model.drop(state, id, x, y, entry.area, entry.stage_area, entry.slots)
+        changed = model.drop(state, id, x, y, entry.area, entry.stage_area, entry.slots, entry.edge)
     elseif press.ctrl then
         changed = model.join(state, id, entry.stage_area)
     elseif model.is_card(state, id) then
         changed = model.promote(state, id)
     end
-    refresh(entry, changed)
+    if not refresh(entry, changed) then hide_drop_preview(press) end
 end
 
 hl.on("window.active", function(window, reason)
@@ -615,6 +734,8 @@ function Shelf.toggle()
     end
     local active = hl.get_active_window()
     entry = {
+        key = key,
+        edge = saved_edge(key),
         workspace = workspace,
         previous_layout = previous_layout,
         initial_focus = is_eligible(active) and active.workspace == workspace and active.stable_id or nil,
@@ -631,6 +752,8 @@ function Shelf.toggle()
     else
         rules[key]:set_enabled(true)
     end
+    local plugin = renderer()
+    if not entry.state.stage and plugin and plugin.work_area then empty_strip(entry, plugin.work_area()) end
 end
 
 package.loaded.hyprshelf = Shelf

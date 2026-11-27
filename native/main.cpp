@@ -10,6 +10,7 @@
 #include <hyprland/src/desktop/state/ViewState.hpp>
 #include <hyprland/src/desktop/state/WindowState.hpp>
 #include <hyprland/src/desktop/view/Group.hpp>
+#include <hyprland/src/desktop/view/LayerSurface.hpp>
 #include <hyprland/src/desktop/view/Popup.hpp>
 #include <hyprland/src/desktop/view/WLSurface.hpp>
 #include <hyprland/src/desktop/view/window/WaylandBackend.hpp>
@@ -31,6 +32,7 @@
 #include <hyprland/src/output/Monitor.hpp>
 #include <hyprland/src/pointer/cursor/CursorShapeOverrideController.hpp>
 #include <hyprland/src/protocols/InputCapture.hpp>
+#include <hyprland/src/protocols/LayerShell.hpp>
 #include <hyprland/src/protocols/core/Compositor.hpp>
 #include <hyprland/src/protocols/core/DataDevice.hpp>
 #include <hyprland/src/protocols/core/Subcompositor.hpp>
@@ -41,7 +43,10 @@
 #include <hyprland/src/render/pass/RectPassElement.hpp>
 #include <hyprland/src/render/pass/SurfacePassElement.hpp>
 #include <hyprland/src/workspace/HLWorkspace.hpp>
+#include <hyprland/src/state/MonitorState.hpp>
 
+#include "preferences.hpp"
+#include "labels.hpp"
 #include <lua.hpp>
 #include <linux/input-event-codes.h>
 
@@ -49,6 +54,10 @@
 #include <charconv>
 #include <format>
 #include <numbers>
+#include <unordered_set>
+
+#include "labels.hpp"
+#include "menu.hpp"
 
 namespace {
 using Desktop::View::CWaylandBackend;
@@ -128,6 +137,12 @@ std::optional<Gesture> gesture;
 std::optional<ClientPress> clientPress;
 std::optional<uint32_t> cancelledRelease;
 bool hoveringCard = false;
+std::unordered_map<std::string, ShelfMenu::Strip> strips;
+std::optional<ShelfMenu::Menu> shelfMenu;
+SP<CEventLoopTimer> submenuDelay;
+std::unordered_set<uint32_t> menuButtons;
+std::vector<std::pair<WP<IKeyboard>, uint32_t>> menuKeys;
+CHyprSignalListener menuKey, menuAxis, menuMonitorRemoved, menuMonitorLayout, menuMonitorFocused, menuWorkspaceMove;
 std::vector<PointerReport> reports;
 std::optional<PointerReport> latestMotion;
 std::unordered_map<uintptr_t, Cue> destinations;
@@ -141,6 +156,7 @@ UP<SEventLoopDoLaterLock> reportPending;
 UP<SEventLoopDoLaterLock> configurePending;
 std::unordered_map<uintptr_t, PHLWINDOWREF> pendingSizes;
 CHyprSignalListener buttons, motion, closeWindow, renderStage, configReload, lockScreen, workspaceChanged, specialChanged;
+CHyprSignalListener labelTitle, labelClass;
 
 CFunctionHook* configureHook = nullptr;
 CFunctionHook* uvHook = nullptr;
@@ -386,6 +402,55 @@ void damageSurface(Render::IHyprRenderer* renderer, SP<CWLSurfaceResource> surfa
     reinterpret_cast<DamageSurface>(damageHook->m_original)(renderer, surface, x, y, scale);
 }
 
+PHLMONITOR monitorAt(const Vector2D& position) {
+    return State::monitorState()->query().vec(position).run();
+}
+
+std::string visibleStripKey(const PHLMONITOR& monitor) {
+    if (!monitor || monitor->m_activeSpecialWorkspace || !monitor->m_activeWorkspace)
+        return {};
+    const auto& workspace = monitor->m_activeWorkspace;
+    if (Fullscreen::controller()->hasFullscreen(workspace))
+        return {};
+    const auto id = workspace->id();
+    if (const auto numbered = std::get_if<Workspace::SWorkspaceNumberedID>(&id))
+        return std::to_string(numbered->value);
+    return "name:" + workspace->addressableName();
+}
+
+const ShelfMenu::Card* stripCardAt(const ShelfMenu::Strip& strip, const Vector2D& position) {
+    const auto match = std::ranges::find_if(strip.cards, [&](const auto& card) { return card.box.containsPoint(position); });
+    return match == strip.cards.end() ? nullptr : &*match;
+}
+
+const ShelfMenu::Strip* visibleStrip(const Vector2D& position) {
+    const auto strip = strips.find(visibleStripKey(monitorAt(position)));
+    return strip == strips.end() ? nullptr : &strip->second;
+}
+
+PHLLS layerOwner(const SP<CWLSurfaceResource>& surface) {
+    const auto wl = surface ? CWLSurface::fromResource(surface) : nullptr;
+    const auto view = wl ? wl->view() : nullptr;
+    if (!view)
+        return nullptr;
+    if (const auto popup = Desktop::View::CPopup::fromView(view))
+        return popup->layerOwner();
+    if (view->type() == Desktop::View::VIEW_TYPE_SUBSURFACE && surface->m_role->role() == SURFACE_ROLE_SUBSURFACE) {
+        const auto subsurface = static_cast<CSubsurfaceRole*>(surface->m_role.get())->m_subsurface.lock();
+        return subsurface ? layerOwner(subsurface->t1Parent()) : nullptr;
+    }
+    return Desktop::View::CLayerSurface::fromView(view);
+}
+
+bool menuInputAvailable() {
+    if (g_pSessionLockManager->isSessionLocked() || g_pSeatManager->m_seatGrab ||
+        g_layoutManager->dragController()->target() || (PROTO::inputCapture && PROTO::inputCapture->isCaptured()) ||
+        (PROTO::data && PROTO::data->dndActive()))
+        return false;
+    const auto layer = layerOwner(g_pSeatManager->m_state.keyboardFocus.lock());
+    return !layer || layer->m_keyboardInteractivity != ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE;
+}
+
 using SetPointerFocus = void (*)(CSeatManager*, SP<CWLSurfaceResource>, const Vector2D&);
 void setCardHover(bool hovering) {
     if (hoveringCard == hovering)
@@ -399,11 +464,17 @@ void setCardHover(bool hovering) {
 
 void setPointerFocus(CSeatManager* seat, SP<CWLSurfaceResource> surface, const Vector2D& position) {
     const auto card = surfaceOwner(surface, true);
-    if (!gesture && !(PROTO::data && PROTO::data->dndActive())) {
-        setCardHover(card && card->getWindowMainSurfaceBox().containsPoint(g_pInputManager->getMouseCoordsInternal()) &&
-                     !g_pSessionLockManager->isSessionLocked());
-    }
-    reinterpret_cast<SetPointerFocus>(pointerFocusHook->m_original)(seat, card ? nullptr : surface, position);
+    const auto cursor = g_pInputManager->getMouseCoordsInternal();
+    const auto focus = surface ? CWLSurface::fromResource(surface) : nullptr;
+    const auto layer = layerOwner(surface);
+    const bool interactive = menuInputAvailable();
+    const auto window = focus && focus->view() ? CWindow::fromView(focus->view()) : nullptr;
+    const auto strip = interactive && (!layer || layer->m_layer < ZWLR_LAYER_SHELL_V1_LAYER_TOP) &&
+        !(window && window->isFloating()) ? visibleStrip(cursor) : nullptr;
+    const bool cardHit = strip && stripCardAt(*strip, cursor);
+    if (!gesture)
+        setCardHover(interactive && !shelfMenu && (cardHit || (card && card->getWindowMainSurfaceBox().containsPoint(cursor))));
+    reinterpret_cast<SetPointerFocus>(pointerFocusHook->m_original)(seat, card || cardHit || (interactive && shelfMenu && !layer) ? nullptr : surface, position);
 }
 
 using SendPointerMotion = void (*)(CSeatManager*, uint32_t, const Vector2D&);
@@ -420,13 +491,378 @@ std::optional<CBox> ghostBox() {
         return std::nullopt;
     const auto source = gesture->source.size();
     const auto size = ghostSize ? ghostSize->value().clamp({}, source) : source;
-    const auto anchor = (gesture->origin - gesture->source.pos()) / source;
+    const auto anchor = ((gesture->origin - gesture->source.pos()) / source).clamp({}, {1, 1});
     return CBox{gesture->position - anchor * size, size};
 }
 
 void damage(const std::optional<CBox>& box, int padding = 0) {
     if (box)
         g_pHyprRenderer->damageBox(box->copy().expand(3 + padding));
+}
+
+void cancelSubmenuDelay() {
+    if (submenuDelay)
+        g_pEventLoopManager->removeTimer(std::exchange(submenuDelay, {}));
+}
+
+void dismissMenu() {
+    cancelSubmenuDelay();
+    if (!shelfMenu)
+        return;
+    damage(shelfMenu->root.box);
+    if (shelfMenu->child) damage(shelfMenu->child->box);
+    shelfMenu.reset();
+    Pointer::Cursor::overrideController->unsetOverride(Pointer::Cursor::CURSOR_OVERRIDE_DND);
+    g_pInputManager->refocusPointer();
+}
+
+bool menuAvailable(const ShelfMenu::Menu& menu) {
+    if (!menuInputAvailable())
+        return false;
+    const auto monitor = menu.monitor.lock();
+    const auto strip = strips.find(menu.key);
+    if (!monitor || monitorAt(menu.anchor) != monitor || visibleStripKey(monitor) != menu.key || strip == strips.end())
+        return false;
+    const auto card = stripCardAt(strip->second, menu.anchor);
+    return card ? card->members == menu.members : menu.members.empty() && strip->second.box.containsPoint(menu.anchor);
+}
+
+void validateMenu() {
+    if (shelfMenu && !menuAvailable(*shelfMenu))
+        dismissMenu();
+}
+
+void layoutMenu(ShelfMenu::Menu& menu, ShelfMenu::Page page, bool selectFirst) {
+    using enum ShelfMenu::Page;
+    if (menu.child) damage(menu.child->box);
+    auto& panel = page == main ? menu.root : menu.child.emplace();
+    panel.page = page;
+    if (page == main) {
+        if (!menu.members.empty()) {
+            panel.rows.push_back({"Show", "show"});
+            panel.rows.push_back({"Join stage", "join"});
+            if (menu.members.size() > 1)
+                panel.rows.push_back({"Separate windows", "split"});
+        }
+        panel.rows.push_back({"Strip position", nullptr, position});
+        if (menu.members.size() == 1)
+            panel.rows.push_back({"Close", "close", {}, nullptr, menu.members.front().id, true});
+        else if (menu.members.size() > 1)
+            panel.rows.push_back({"Close", nullptr, close, nullptr, {}, true});
+    } else if (page == position) {
+        const auto& current = strips.at(menu.key).edge;
+        for (const auto& [label, edge] : {std::pair{"Left", "left"}, {"Right", "right"}, {"Top", "top"}, {"Bottom", "bottom"}})
+            panel.rows.push_back({current == edge ? std::string{label} + "  ✓" : label, "position", {}, edge});
+    } else {
+        for (const auto& member : menu.members) {
+            const auto role = roles.find(member.address);
+            const auto window = role != roles.end() ? role->second.window.lock() : PHLWINDOW{};
+            if (!window)
+                continue;
+            auto label = ShelfLabels::displayName(window);
+            const auto& title = window->metadata().title();
+            if (!title.empty() && title != label)
+                label += " — " + title;
+            panel.rows.push_back({std::move(label), "close", {}, nullptr, member.id, true});
+        }
+        panel.rows.push_back({"Close entire group", "close_group", {}, nullptr, {}, true});
+    }
+
+    const auto monitor = menu.monitor.lock();
+    const auto size = monitor->m_size;
+    const auto origin = monitor->m_position;
+    constexpr double padding = 6;
+    double width = std::min(218.0, (size.x - 2 * padding) / 2);
+    panel.rowHeight = std::min(34.0, (size.y - 4 * padding) / panel.rows.size());
+    const double height = panel.rowHeight * panel.rows.size() + 2 * padding;
+    const auto beside = [&](double anchor, double start, double available, double extent) {
+        const auto end = start + available - padding - extent;
+        const auto preferred = anchor + 8 <= end ? anchor + 8 : anchor - extent - 8;
+        return std::clamp(preferred, start + padding, end);
+    };
+    if (page == main) {
+        panel.box = {beside(menu.anchor.x, origin.x, size.x, width), beside(menu.anchor.y, origin.y, size.y, height), width, height};
+    } else {
+        const auto& root = menu.root.box;
+        const auto right = origin.x + size.x - padding - (root.x + root.w);
+        const auto left = root.x - origin.x - padding;
+        const double preferred = page == close ? 320 : 200;
+        const bool opensRight = right >= preferred || right >= left;
+        width = std::min(preferred, opensRight ? right : left);
+        const auto rowY = root.y + *menu.root.selected * menu.root.rowHeight;
+        panel.box = {opensRight ? root.x + root.w : root.x - width,
+                     std::clamp(rowY, origin.y + padding, origin.y + size.y - height - padding), width, height};
+    }
+    panel.selected = selectFirst ? std::optional<size_t>{0} : std::nullopt;
+    damage(panel.box);
+}
+
+void callMenuAction(const ShelfMenu::Menu& menu, const ShelfMenu::Row& row) {
+    const auto manager = Config::Lua::mgr();
+    if (!manager)
+        return;
+    auto& caller = manager->caller();
+    auto* lua = caller.state();
+    const int base = lua_gettop(lua);
+    constexpr const char* name = "menu_action";
+    luaL_getsubtable(lua, LUA_REGISTRYINDEX, LUA_LOADED_TABLE);
+    lua_getfield(lua, -1, "hyprshelf");
+    if (!lua_istable(lua, -1) || lua_getfield(lua, -1, name) != LUA_TFUNCTION) {
+        lua_settop(lua, base);
+        return;
+    }
+
+    lua_pushlstring(lua, menu.key.data(), menu.key.size());
+    lua_pushstring(lua, row.action);
+    lua_createtable(lua, menu.members.size(), 0);
+    for (size_t i = 0; i < menu.members.size(); ++i) {
+        const auto& id = menu.members[i].id;
+        lua_pushlstring(lua, id.data(), id.size());
+        lua_rawseti(lua, -2, i + 1);
+    }
+    if (row.edge)
+        lua_pushstring(lua, row.edge);
+    else if (row.member)
+        lua_pushlstring(lua, row.member->data(), row.member->size());
+    else
+        lua_pushnil(lua);
+    (void)caller.callPushed(4, Config::Lua::CLuaCaller::LUA_TIMEOUT_EVENT_CALLBACK_MS, name);
+    lua_settop(lua, base);
+}
+
+CBox menuRowBox(const ShelfMenu::Panel& panel, size_t index) {
+    return {panel.box.x + 6, panel.box.y + 6 + index * panel.rowHeight, panel.box.w - 12, panel.rowHeight};
+}
+
+const ShelfMenu::Panel* panelAt(const Vector2D& position) {
+    const auto& menu = *shelfMenu;
+    if (menu.child && menu.child->box.containsPoint(position))
+        return &*menu.child;
+    return menu.root.box.containsPoint(position) ? &menu.root : nullptr;
+}
+
+std::optional<ShelfMenu::Hit> menuRowAt(const Vector2D& position) {
+    if (const auto* panel = panelAt(position)) {
+        for (size_t index = 0; index < panel->rows.size(); ++index) {
+            if (menuRowBox(*panel, index).containsPoint(position))
+                return ShelfMenu::Hit{panel->page, index};
+        }
+    }
+    return std::nullopt;
+}
+
+void selectMenuRow(ShelfMenu::Panel& panel, std::optional<size_t> index) {
+    if (panel.selected != index) {
+        panel.selected = index;
+        damage(panel.box);
+    }
+}
+
+void closeSubmenu(ShelfMenu::Menu& menu) {
+    if (menu.child) {
+        damage(menu.child->box);
+        menu.child.reset();
+    }
+}
+
+void hoverMenu(const Vector2D& position, bool allowDelay = true) {
+    auto& menu = *shelfMenu;
+    const auto hit = menuRowAt(position);
+    if (!hit) {
+        cancelSubmenuDelay();
+        if (menu.child) selectMenuRow(*menu.child, std::nullopt);
+        else selectMenuRow(menu.root, std::nullopt);
+        return;
+    }
+    if (hit->page != ShelfMenu::Page::main) {
+        cancelSubmenuDelay();
+        selectMenuRow(*menu.child, hit->index);
+        return;
+    }
+    if (allowDelay && menu.child && menu.root.selected != hit->index) {
+        if (!submenuDelay) {
+            submenuDelay = makeShared<CEventLoopTimer>(std::chrono::milliseconds(220), [](auto, void*) {
+                cancelSubmenuDelay();
+                validateMenu();
+                if (shelfMenu) hoverMenu(g_pInputManager->getMouseCoordsInternal(), false);
+            }, nullptr);
+            g_pEventLoopManager->addTimer(submenuDelay);
+        }
+        return;
+    }
+    cancelSubmenuDelay();
+    const auto submenu = menu.root.rows[hit->index].submenu;
+    selectMenuRow(menu.root, hit->index);
+    if (!submenu)
+        closeSubmenu(menu);
+    else if (!menu.child || menu.child->page != *submenu)
+        layoutMenu(menu, *submenu, false);
+    else
+        selectMenuRow(*menu.child, std::nullopt);
+}
+
+void activateMenuRow(ShelfMenu::Hit hit, bool keyboard = false) {
+    auto& menu = *shelfMenu;
+    auto& panel = hit.page == ShelfMenu::Page::main ? menu.root : *menu.child;
+    const auto row = panel.rows[hit.index];
+    if (row.submenu) {
+        selectMenuRow(menu.root, hit.index);
+        layoutMenu(menu, *row.submenu, keyboard);
+        return;
+    }
+    const auto target = menu;
+    dismissMenu();
+    if (menuAvailable(target))
+        callMenuAction(target, row);
+}
+
+unsigned menuModifiers() {
+    constexpr auto modifiers = Input::HL_MODIFIER_SHIFT | Input::HL_MODIFIER_CTRL | Input::HL_MODIFIER_ALT | Input::HL_MODIFIER_META;
+    return static_cast<unsigned>(g_pInputManager->getModsFromAllKBs() & modifiers);
+}
+
+void menuKeyboard(const IKeyboard::SKeyEvent& event, Event::SCallbackInfo& info) {
+    if (event.state == WL_KEYBOARD_KEY_STATE_RELEASED) {
+        bool matched = false;
+        std::erase_if(menuKeys, [&](const auto& pending) {
+            const auto keyboard = pending.first.lock();
+            if (keyboard && pending.second == event.keycode && !keyboard->getPressed(event.keycode)) {
+                matched = true;
+                return true;
+            }
+            return !keyboard;
+        });
+        info.cancelled |= matched;
+        return;
+    }
+
+    validateMenu();
+    if (!shelfMenu || info.cancelled)
+        return;
+
+    const auto active = g_pSeatManager->m_keyboard.lock();
+    const auto& devices = g_pInputManager->m_keyboards;
+    const auto source = std::ranges::find_if(devices, [&](const auto& keyboard) {
+        return keyboard->getPressed(event.keycode);
+    });
+    const auto keyboard = active && active->getPressed(event.keycode) ? active :
+        source != devices.end() ? *source : nullptr;
+    if (!keyboard || !keyboard->m_xkbState)
+        return;
+
+    const auto symbol = xkb_state_key_get_one_sym(keyboard->m_xkbState, event.keycode + 8);
+    switch (symbol) {
+        case XKB_KEY_Shift_L:
+        case XKB_KEY_Shift_R:
+        case XKB_KEY_Control_L:
+        case XKB_KEY_Control_R:
+        case XKB_KEY_Caps_Lock:
+        case XKB_KEY_Num_Lock:
+        case XKB_KEY_Alt_L:
+        case XKB_KEY_Alt_R:
+        case XKB_KEY_Super_L:
+        case XKB_KEY_Super_R:
+        case XKB_KEY_Meta_L:
+        case XKB_KEY_Meta_R:
+        case XKB_KEY_Hyper_L:
+        case XKB_KEY_Hyper_R:
+        case XKB_KEY_ISO_Level3_Shift:
+        case XKB_KEY_ISO_Level5_Shift:
+            return;
+    }
+    menuKeys.emplace_back(keyboard, event.keycode);
+    info.cancelled = true;
+    if (menuModifiers() && symbol != XKB_KEY_Escape)
+        return;
+
+    auto& menu = *shelfMenu;
+    cancelSubmenuDelay();
+    auto& panel = menu.child ? *menu.child : menu.root;
+    const auto selected = panel.selected;
+    const auto count = panel.rows.size();
+    switch (symbol) {
+        case XKB_KEY_Escape: dismissMenu(); break;
+        case XKB_KEY_Up: selectMenuRow(panel, selected ? (*selected + count - 1) % count : count - 1); break;
+        case XKB_KEY_Down: selectMenuRow(panel, selected ? (*selected + 1) % count : 0); break;
+        case XKB_KEY_Left:
+            closeSubmenu(menu);
+            break;
+        case XKB_KEY_Right:
+            if (menu.child && !selected)
+                selectMenuRow(panel, 0);
+            else if (selected && panel.rows[*selected].submenu)
+                activateMenuRow({panel.page, *selected}, true);
+            break;
+        case XKB_KEY_Return:
+        case XKB_KEY_KP_Enter:
+        case XKB_KEY_space:
+            if (selected)
+                activateMenuRow({panel.page, *selected}, true);
+            break;
+        default: break;
+    }
+}
+
+void drawMenu(const Event::SRenderStageEvent& event) {
+    if (event.stage != RENDER_POST_WINDOWS || !event.context || !shelfMenu || shelfMenu->monitor.lock() != event.monitor)
+        return;
+    validateMenu();
+    if (!shelfMenu)
+        return;
+
+    auto& ctx = event.context->get();
+    auto& pass = ctx.m_currentPass ? *ctx.m_currentPass : ctx.m_pass;
+    const auto scale = event.monitor->m_scale;
+    const auto pixels = [&](const CBox& box) { return box.copy().translate(-event.monitor->m_position).scale(scale).round(); };
+    const auto draw = [&](const CBox& box, const CHyprColor& color, double radius) {
+        CRectPassElement::SRectData data;
+        data.box = pixels(box);
+        data.color = color;
+        data.round = std::round(radius * scale);
+        pass.add(makeUnique<CRectPassElement>(data));
+    };
+
+    const auto drawPanel = [&](const ShelfMenu::Panel& panel) {
+        draw(panel.box, {0.23F, 0.27F, 0.34F, 1.F}, 10);
+        draw(panel.box.copy().expand(-1), {0.08F, 0.10F, 0.14F, 1.F}, 9);
+        for (size_t index = 0; index < panel.rows.size(); ++index) {
+            const auto& row = panel.rows[index];
+            const auto box = menuRowBox(panel, index);
+            if (panel.selected == index)
+                draw(box, {0.24F, 0.35F, 0.49F, 1.F}, 6);
+            const CHyprColor color = row.destructive ? CHyprColor{1.F, 0.65F, 0.65F, 1.F} : CHyprColor{0.94F, 0.95F, 0.97F, 1.F};
+            const bool arrow = row.submenu && *row.submenu != ShelfMenu::Page::main;
+            ShelfLabels::drawText(event, pixels({box.x + 10, box.y, box.w - (arrow ? 34 : 20), box.h}), row.label, color, 13);
+            if (arrow)
+                ShelfLabels::drawText(event, pixels({box.x + box.w - 23, box.y, 16, box.h}), "›", color, 15);
+        }
+    };
+    drawPanel(shelfMenu->root);
+    if (shelfMenu->child) drawPanel(*shelfMenu->child);
+}
+
+bool menuPointer(const IPointer::SButtonEvent& event, const Vector2D& position, Event::SCallbackInfo& info) {
+    if (event.state == WL_POINTER_BUTTON_STATE_RELEASED && menuButtons.erase(event.button)) {
+        info.cancelled = true;
+        validateMenu();
+        if (shelfMenu && event.button == BTN_LEFT) {
+            const auto pressed = std::exchange(shelfMenu->pressed, std::nullopt);
+            if (pressed && pressed == menuRowAt(position))
+                activateMenuRow(*pressed);
+        }
+        return true;
+    }
+    validateMenu();
+    if (!shelfMenu || event.state != WL_POINTER_BUTTON_STATE_PRESSED || info.cancelled)
+        return false;
+    cancelSubmenuDelay();
+    if (event.button != BTN_LEFT || !panelAt(position))
+        dismissMenu();
+    else
+        shelfMenu->pressed = menuRowAt(position);
+    menuButtons.insert(event.button);
+    info.cancelled = true;
+    return true;
 }
 
 template <Animable Value>
@@ -512,6 +948,7 @@ void damageDraggedSource() {
 }
 
 void clearDragVisuals() {
+    ShelfLabels::clearProjection();
     damage(lastGhost);
     for (const auto& [_, cue] : destinations)
         damageCue(cue);
@@ -561,6 +998,7 @@ void cancelUnavailableGesture() {
 }
 
 void workspaceVisibilityChanged() {
+    validateMenu();
     cancelUnavailableGesture();
     setCardHover(false);
 }
@@ -839,11 +1277,11 @@ void beginDragTarget(Layout::CLayoutManager* layout, SP<Layout::ITarget> target,
 }
 
 void pointerButton(const IPointer::SButtonEvent& event, Event::SCallbackInfo& info) {
-    if (event.button != BTN_LEFT && event.button != BTN_RIGHT)
+    const auto position = g_pInputManager->getMouseCoordsInternal();
+    if (menuPointer(event, position, info) || (event.button != BTN_LEFT && event.button != BTN_RIGHT))
         return;
 
     clientPress.reset();
-    const auto position = g_pInputManager->getMouseCoordsInternal();
     const auto modifiers = static_cast<unsigned>(g_pInputManager->getModsFromAllKBs());
     cancelUnavailableGesture();
     if (event.state == WL_POINTER_BUTTON_STATE_RELEASED && cancelledRelease == event.button) {
@@ -869,16 +1307,55 @@ void pointerButton(const IPointer::SButtonEvent& event, Event::SCallbackInfo& in
         (PROTO::data && PROTO::data->dndActive()))
         return;
 
-    const auto focus = CWLSurface::fromResource(g_pSeatManager->m_state.pointerFocus.lock());
-    if (focus && focus->view() && focus->view()->type() == Desktop::View::VIEW_TYPE_LAYER_SURFACE)
+    const auto layer = layerOwner(g_pSeatManager->m_state.pointerFocus.lock());
+    if (layer && layer->m_layer >= ZWLR_LAYER_SHELL_V1_LAYER_TOP)
         return;
 
-    const auto window = Desktop::viewState()->hitTest().windowAt(position, Desktop::View::ALLOW_FLOATING);
-    const auto role = getRole(window.get());
-    if (!role || !window->getWindowMainSurfaceBox().containsPoint(position))
-        return;
-
+    auto window = Desktop::viewState()->hitTest().windowAt(position, Desktop::View::ALLOW_FLOATING);
     const bool super = (modifiers & static_cast<unsigned>(Input::HL_MODIFIER_META)) != 0;
+    const auto monitor = monitorAt(position);
+    const auto key = visibleStripKey(monitor);
+    const auto strip = strips.find(key);
+    if (strip != strips.end() && menuInputAvailable() && !(window && window->isFloating())) {
+        const auto card = stripCardAt(strip->second, position);
+        if (event.button == BTN_RIGHT && !menuModifiers() && !g_pInputManager->hasHeldButtons() &&
+            (card || strip->second.box.containsPoint(position))) {
+            const auto members = card ? card->members : std::vector<ShelfMenu::Member>{};
+            shelfMenu = ShelfMenu::Menu{monitor, key, members, position};
+            menuButtons.insert(event.button);
+            setCardHover(false);
+            Pointer::Cursor::overrideController->setOverride("left_ptr", Pointer::Cursor::CURSOR_OVERRIDE_DND);
+            g_pSeatManager->setPointerFocus(nullptr, {});
+            layoutMenu(*shelfMenu, ShelfMenu::Page::main, false);
+            info.cancelled = true;
+            return;
+        }
+        if (event.button == BTN_LEFT && card &&
+            (!window || !window->getWindowMainSurfaceBox().containsPoint(position) ||
+             std::ranges::none_of(card->members, [&](const auto& member) { return member.address == addressOf(window.get()); }))) {
+            window.reset();
+            for (const auto& member : card->members) {
+                const auto role = roles.find(member.address);
+                const auto candidate = role != roles.end() ? role->second.window.lock() : PHLWINDOW{};
+                if (const auto active = getRole(candidate.get()); active && active->card) {
+                    if (!window || member.id == card->focus)
+                        window = candidate;
+                    if (member.id == card->focus)
+                        break;
+                }
+            }
+            if (window) {
+                beginGesture(*window, *getRole(window.get()), event.button, position, modifiers, false);
+                info.cancelled = true;
+                return;
+            }
+        }
+    }
+
+    const auto role = getRole(window.get());
+    if (layer || !role || !window->getWindowMainSurfaceBox().containsPoint(position))
+        return;
+
     if (!role->card && !super && event.button == BTN_LEFT && !window->backend().isX11())
         clientPress = ClientPress{window->m_self, position, modifiers};
     if (role->card ? event.button != BTN_LEFT : !super || (event.button == BTN_RIGHT && !role->grouped))
@@ -1022,6 +1499,69 @@ std::optional<CBox> readBox(lua_State* lua, int index) {
     if (coordinates[2] <= 0 || coordinates[3] <= 0)
         return std::nullopt;
     return CBox{coordinates[0], coordinates[1], coordinates[2], coordinates[3]};
+}
+
+std::optional<CBox> readBoxTable(lua_State* lua, int index) {
+    if (!lua_istable(lua, index))
+        return std::nullopt;
+    index = lua_absindex(lua, index);
+    for (const auto* field : {"x", "y", "w", "h"})
+        lua_getfield(lua, index, field);
+    const auto box = readBox(lua, lua_gettop(lua) - 3);
+    lua_pop(lua, 4);
+    return box;
+}
+
+int setStrip(lua_State* lua) {
+    const std::string key = luaL_checkstring(lua, 1);
+    if (lua_isnoneornil(lua, 2)) {
+        strips.erase(key);
+        validateMenu();
+        return 0;
+    }
+
+    const std::string edge = luaL_checkstring(lua, 2);
+    const auto bounds = readBoxTable(lua, 3);
+    if (!bounds || !lua_istable(lua, 4))
+        return 0;
+
+    ShelfMenu::Strip strip{edge, *bounds, {}};
+    for (size_t index = 1, count = lua_rawlen(lua, 4); index <= count; ++index) {
+        lua_rawgeti(lua, 4, index);
+        if (const auto box = readBoxTable(lua, -1)) {
+            ShelfMenu::Card card{*box, {}, {}};
+            lua_getfield(lua, -1, "focus");
+            if (const char* focus = lua_tostring(lua, -1))
+                card.focus = focus;
+            lua_pop(lua, 1);
+            lua_getfield(lua, -1, "members");
+            if (lua_istable(lua, -1)) {
+                for (size_t member = 1, total = lua_rawlen(lua, -1); member <= total; ++member) {
+                    lua_rawgeti(lua, -1, member);
+                    if (lua_istable(lua, -1)) {
+                        lua_getfield(lua, -1, "id");
+                        lua_getfield(lua, -2, "address");
+                        if (lua_isstring(lua, -2) && lua_isstring(lua, -1))
+                            card.members.push_back({lua_tostring(lua, -2), readAddress(lua, -1)});
+                        lua_pop(lua, 2);
+                    }
+                    lua_pop(lua, 1);
+                }
+            }
+            lua_pop(lua, 1);
+            if (!card.members.empty())
+                strip.cards.push_back(std::move(card));
+        }
+        lua_pop(lua, 1);
+    }
+    if (shelfMenu && shelfMenu->key == key) {
+        const auto previous = strips.find(key);
+        if (previous == strips.end() || previous->second.edge != strip.edge)
+            dismissMenu();
+    }
+    strips.insert_or_assign(key, std::move(strip));
+    validateMenu();
+    return 0;
 }
 
 // Mirrors Hyprland's tiled WindowTarget placement without changing the real target.
@@ -1297,6 +1837,22 @@ constexpr std::pair<const char*, PLUGIN_LUA_FN> luaBindings[]{
     {"stage", luaStage},
     {"clear", luaClear},
     {"loaded", luaLoaded},
+    {"save_edge", saveStripEdge},
+    {"labels", ShelfLabels::set},
+    {"strip", setStrip},
+    {"work_area", [](lua_State* lua) {
+        const auto monitor = Desktop::focusState()->monitor();
+        const auto workspace = monitor ? monitor->m_activeWorkspace : nullptr;
+        if (!workspace || !workspace->space())
+            return 0;
+        const auto box = workspace->space()->workArea();
+        lua_createtable(lua, 0, 4);
+        for (const auto& [key, value] : {std::pair{"x", box.x}, {"y", box.y}, {"w", box.w}, {"h", box.h}}) {
+            lua_pushnumber(lua, value);
+            lua_setfield(lua, -2, key);
+        }
+        return 1;
+    }},
     {"parent", luaParent},
     {"focus_stage", luaFocusStage},
     {"content_box", luaContentBox},
@@ -1385,20 +1941,58 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE pluginHandle) {
 
     buttons = Event::bus()->m_events.input.mouse.button.listen(pointerButton);
     motion = Event::bus()->m_events.input.mouse.move.listen([](const Vector2D& position, Event::SCallbackInfo& info) {
-        if (!info.cancelled)
+        validateMenu();
+        if (shelfMenu && monitorAt(position) != shelfMenu->monitor.lock())
+            dismissMenu();
+        if (shelfMenu && !info.cancelled) {
+            hoverMenu(position);
+            info.cancelled = true;
+        } else if (!info.cancelled)
             trackMotion(position);
     });
+    menuKey = Event::bus()->m_events.input.keyboard.key.listen(menuKeyboard);
+    menuAxis = Event::bus()->m_events.input.mouse.axis.listen([](const IPointer::SAxisEvent&, Event::SCallbackInfo& info) {
+        validateMenu();
+        info.cancelled |= shelfMenu.has_value();
+    });
+    menuMonitorRemoved = Event::bus()->m_events.monitor.preRemoved.listen([](PHLMONITOR monitor) {
+        if (shelfMenu && shelfMenu->monitor.lock() == monitor)
+            dismissMenu();
+    });
+    menuMonitorLayout = Event::bus()->m_events.monitor.layoutChanged.listen(dismissMenu);
+    menuMonitorFocused = Event::bus()->m_events.monitor.focused.listen([](PHLMONITOR monitor) {
+        if (shelfMenu && shelfMenu->monitor.lock() != monitor)
+            dismissMenu();
+    });
+    menuWorkspaceMove = Event::bus()->m_events.workspace.moveToMonitor.listen([](PHLWORKSPACE, PHLMONITOR) { validateMenu(); });
+    labelTitle = Event::bus()->m_events.window.title.listen(ShelfLabels::invalidate);
+    labelClass = Event::bus()->m_events.window.class_.listen(ShelfLabels::invalidate);
     closeWindow = Event::bus()->m_events.window.close.listen([](PHLWINDOW window) {
+        ShelfLabels::invalidate(window);
         const auto address = addressOf(window.get());
+        if (shelfMenu && std::ranges::any_of(shelfMenu->members, [&](const auto& member) { return member.address == address; }))
+            dismissMenu();
         if (clientPress && clientPress->window.lock() == window)
             clientPress.reset();
         if (gesture && gesture->address == address)
             cancelGesture();
         clearRole(address);
     });
-    renderStage = Event::bus()->m_events.render.stage.listen(drawDragVisuals);
-    configReload = Event::bus()->m_events.config.preReload.listen(cancelGesture);
-    lockScreen = g_pSessionLockManager->m_events.lock.listen(cancelGesture);
+    renderStage = Event::bus()->m_events.render.stage.listen([](const Event::SRenderStageEvent& event) {
+        ShelfLabels::render(event);
+        drawDragVisuals(event);
+        drawMenu(event);
+    });
+    configReload = Event::bus()->m_events.config.preReload.listen([] {
+        dismissMenu();
+        strips.clear();
+        ShelfLabels::clear();
+        cancelGesture();
+    });
+    lockScreen = g_pSessionLockManager->m_events.lock.listen([] {
+        dismissMenu();
+        cancelGesture();
+    });
     workspaceChanged = Event::bus()->m_events.workspace.active.listen([](PHLWORKSPACE) { workspaceVisibilityChanged(); });
     specialChanged = Event::bus()->m_events.workspace.specialActive.listen([](PHLWORKSPACE, PHLMONITOR) { workspaceVisibilityChanged(); });
     return {"hyprshelf", "Full-size Wayland previews for HyprShelf", "izantech", "0.1"};
@@ -1408,11 +2002,22 @@ APICALL EXPORT void PLUGIN_EXIT() {
     buttons.reset();
     motion.reset();
     closeWindow.reset();
+    labelTitle.reset();
+    labelClass.reset();
     renderStage.reset();
     configReload.reset();
     lockScreen.reset();
     workspaceChanged.reset();
     specialChanged.reset();
+    menuKey.reset();
+    menuAxis.reset();
+    menuMonitorRemoved.reset();
+    menuMonitorLayout.reset();
+    menuMonitorFocused.reset();
+    menuWorkspaceMove.reset();
+    dismissMenu();
+    strips.clear();
+    ShelfLabels::clear();
     cancelGesture();
     configurePending.reset();
 

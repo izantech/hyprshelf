@@ -66,6 +66,17 @@ def test(session):
     joined = wait_roles(session, "Ctrl+click joined B to A", {"C"}, "B")
     assert_adjacent(joined["A"], joined["B"], axis, tolerance=2)
 
+    session.evaluate('hl.bind("SUPER + J", hl.dsp.layout("togglesplit"))')
+    for expected_axis in (1 - axis, axis):
+        session.run(session.options.wtype, "-M", "logo", "-k", "j", "-m", "logo")
+        def reoriented():
+            positions = session.positions()
+            return positions if positions["B"][expected_axis] > positions["A"][expected_axis] else None
+        positions = session.wait_for("Super+J changes the group orientation", reoriented)
+        assert_adjacent(positions["A"], positions["B"], expected_axis, tolerance=2)
+        assert session.focus() == "B" and session.card_titles() == {"C"}
+    assert positions == joined
+
     session.move_inside(session.clients()["C"])
     session.click()
     shelved = wait_roles(session, "A and B shelved as one card", {"A", "B"}, "C")

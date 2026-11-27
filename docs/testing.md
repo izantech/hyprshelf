@@ -23,6 +23,7 @@ python tests/preview.py "$parent" --plugin "$plugin" --packaged --scale 1.6
 | --- | --- |
 | `milestone-1.py` | A → B → C swaps, stable slots, focus and layout restoration |
 | `groups.py` | Join, split, restore, close and move. The optional plugin adds drag and resize coverage. |
+| `menu.py` | Four strip positions, label and card input, keyboard navigation, close actions, stale targets and persisted workspace preferences across a compositor restart. Use `--frames DIRECTORY --save-dialog` for captures and the GTK confirmation client. |
 | `desktop.py` | Per-workspace layout rules, fullscreen, floating and pinned windows, monitor migration and disconnect. Supply `--overview` with a matching hyprexpo plugin to exercise F3. |
 | `preview.py` | Responsive browser viewport, motion and selection clicks. Compare `--lua-control` with `--plugin` at scales 1 and 1.6. |
 | `subsurface.py` | Subsurface placement, cropping, damage and transient activation. Builds its client with a C compiler, wayland-scanner, wayland-protocols and Wayland client headers. |

@@ -23,12 +23,13 @@ def capture(session):
     return ((hi << 32 | lo) * 1_000_000_000 + ns, image)
 
 
-def marker_box(image):
+def marker_box(image, required=True):
     r, g, b = image.split()
     mask = ImageChops.multiply(r.point([0] * 211 + [255] * 45), g.point([0] * 171 + [255] * 85))
     mask = ImageChops.multiply(mask, b.point([255] * 100 + [0] * 156))
     bounds = mask.getbbox()
-    assert bounds, "Stage terminal marker disappeared from the projected image"
+    if required:
+        assert bounds, "Stage terminal marker disappeared from the projected image"
     return bounds
 
 
@@ -90,10 +91,14 @@ hl.animation({leaf="fadeOut",enabled=true,speed=2,bezier="test-drag-linear"})
 """)
 
 
-def check_cleanup(session, initial):
+def check_cleanup(session, initial, stage=None):
+    if stage:
+        initial = area(session, initial, stage)
     deadline = time.monotonic() + 0.15
     while time.monotonic() < deadline:
         _, image = capture(session)
+        if stage:
+            image = area(session, image, stage)
         if added_blue(initial, image) < 50:
             return
     raise AssertionError("Drag colors remained on screen after release")
@@ -182,7 +187,7 @@ def verify_short_release(session, pointer):
     released = time.monotonic_ns()
     pointer.button(272, False)
     final = session.wait_for("B joined after short drag", lambda: joined(session, before))
-    check_cleanup(session, initial)
+    check_cleanup(session, initial, before["A"])
     time.sleep(0.45)
     data = [(timestamp, box[2]) for timestamp, box in render_samples(session, path)]
     after_release = [(timestamp, current) for timestamp, current in data if timestamp >= released]
@@ -215,7 +220,7 @@ def verify_stage_to_strip(session, pointer):
         assert final_x > start_x + 10, (start_x, final_x)
         mid = check_transition("Held strip drop projection", moving, start_x, final_x, True, 1, "positions")
         pointer.button(272, False)
-        check_cleanup(session, initial)
+        check_cleanup(session, initial, before["A"])
     session.wait_for("B shelved and stage expanded", lambda: session.positions()["A"][2] > width * 1.6)
     if session.options.frames:
         present_frames(
@@ -242,7 +247,7 @@ def verify_settled_release(session, pointer):
     released = time.monotonic_ns()
     pointer.button(272, False)
     final = session.wait_for("B joined from settled preview", lambda: joined(session, before))
-    check_cleanup(session, initial)
+    check_cleanup(session, initial, before["A"])
     time.sleep(0.35)
     data = [(timestamp, box[2]) for timestamp, box in render_samples(session, path)]
     changed = [(timestamp, current) for timestamp, current in data if timestamp >= released and current < width - 3]
@@ -270,6 +275,8 @@ def test(session, pointer):
     pointer.click()
     session.toggle()
     session.snapshot("Shelf ready")
+    stage = session.positions()["A"]
+    session.wait_for("stage marker", lambda: marker_box(area(session, capture(session)[1], stage), required=False))
     projected_width = verify_held_preview(session, pointer, True)
     verify_held_preview(session, pointer, False, projected_width)
     if session.options.probe:

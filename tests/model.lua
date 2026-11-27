@@ -59,6 +59,10 @@ local group_area = { x = -1000, y = 50, w = 1000, h = 600 }
 model.reconcile(group, { "A", "B", "C", "D" }, "A")
 assert(model.join(group, "B", group_area))
 expect_members(group.stage, "B", "A", "B")
+assert(model.toggle_split(group))
+expect_rect(model.placements(group.stage, group_area).B, -1000, 350, 1000, 300)
+assert(model.toggle_split(group))
+assert(not model.toggle_split(model.new()))
 assert(not model.is_card(group, "B") and model.is_stage(group, "B"))
 local positions = model.placements(group.stage, group_area)
 expect_rect(positions.A, -1000, 50, 500, 600)
@@ -254,5 +258,79 @@ for index, card in ipairs(cards) do
         assert(card.y == cards[index - 1].y + cards[index - 1].h)
     end
 end
+
+local edges = {
+    { name = "left", stage = { 60, 60, 640, 600 }, strip = { -100, 60, 160, 600 }, drop = { -99, 61 } },
+    { name = "right", stage = { -100, 60, 640, 600 }, strip = { 540, 60, 160, 600 }, drop = { 699, 61 } },
+    { name = "top", stage = { -100, 180, 800, 480 }, strip = { -100, 60, 800, 120 }, drop = { -99, 61 } },
+    { name = "bottom", stage = { -100, 60, 800, 480 }, strip = { -100, 540, 800, 120 }, drop = { -99, 659 } },
+}
+local edge_area = { x = -100, y = 60, w = 800, h = 600 }
+for _, edge in ipairs(edges) do
+    local horizontal = edge.name == "top" or edge.name == "bottom"
+    local edge_state = model.new()
+    model.reconcile(edge_state, { "A", "B", "C" }, "A")
+    assert(model.label_rows(edge_state) == 2)
+    local edge_stage, edge_slots, strip = model.geometry(edge_area, 2, edge.name, 2)
+    expect_rect(edge_stage, table.unpack(edge.stage))
+    expect_rect(strip, table.unpack(edge.strip))
+    for _, slot in ipairs(edge_slots) do
+        assert(slot.label.rows == 2 and slot.label.h > 0 and slot.thumbnail.h > 0)
+        expect_rect(slot.thumbnail, slot.x, slot.y, slot.w, slot.h - slot.label.h)
+        expect_rect(slot.label, slot.x, slot.y + slot.thumbnail.h, slot.w, slot.label.h)
+        assert(slot.x >= strip.x and slot.x + slot.w <= strip.x + strip.w)
+        assert(slot.y >= strip.y and slot.y + slot.h <= strip.y + strip.h)
+    end
+    local first, second = table.unpack(edge_slots)
+    if horizontal then
+        assert(first.x + first.w == second.x)
+        assert(first.x - strip.x == strip.x + strip.w - (second.x + second.w))
+    else
+        assert(first.y + first.h == second.y)
+        assert(first.y - strip.y == strip.y + strip.h - (second.y + second.h))
+    end
+
+    local x, y = table.unpack(edge.drop)
+    local edge_plan = model.drop_target(edge_state, "C", x, y, edge_area, edge_stage, edge_slots, edge.name)
+    assert(edge_plan.action == "reorder" and edge_plan.slot == 1)
+    local projected_edge, _, projected_cards, edge_target, edge_vacancy =
+        model.project_drop(edge_state, "C", edge_area, edge_stage, edge_slots, edge_plan, edge.name, true)
+    expect_roles(projected_edge, "A", "C", "B")
+    assert(edge_target == projected_cards[1] and edge_vacancy == second and edge_target.label.rows == 2)
+    assert(model.drop(edge_state, "C", x, y, edge_area, edge_stage, edge_slots, edge.name))
+    expect_roles(edge_state, "A", "C", "B")
+
+    assert(model.drop(edge_state, "C", edge_stage.x, edge_stage.y, edge_area, edge_stage, edge_slots, edge.name))
+    assert(model.join(edge_state, "B", edge_stage))
+    local empty_stage, empty_slots, empty_strip = model.geometry(edge_area, 0, edge.name, model.label_rows(edge_state))
+    expect_rect(empty_strip, table.unpack(edge.strip))
+    assert(#empty_slots == 0 and model.label_rows(edge_state) == 0)
+    edge_plan = model.drop_target(edge_state, "B", x, y, edge_area, empty_stage, empty_slots, edge.name)
+    assert(edge_plan.action == "shelve")
+    projected_edge, _, projected_cards, edge_target =
+        model.project_drop(edge_state, "B", edge_area, empty_stage, empty_slots, edge_plan, edge.name, true)
+    expect_members(projected_edge.stage, "A", "A", "C")
+    expect_members(projected_edge.cards[1], "B", "B")
+    assert(edge_target == projected_cards[1] and edge_target.label.rows == 2)
+    assert(model.drop(edge_state, "B", x, y, edge_area, empty_stage, empty_slots, edge.name))
+    expect_members(edge_state.stage, "A", "A", "C")
+    expect_members(edge_state.cards[1], "B", "B")
+    assert(model.promote(edge_state, "B"))
+    assert(model.label_rows(edge_state) == 3)
+    local grouped_stage, grouped_slots = model.geometry(edge_area, 1, edge.name, model.label_rows(edge_state))
+    assert(grouped_slots[1].label.rows == 3)
+    edge_plan = model.drop_target(edge_state, "B", x, y, edge_area, grouped_stage, grouped_slots, edge.name)
+    projected_edge, _, projected_cards, edge_target =
+        model.project_drop(edge_state, "B", edge_area, grouped_stage, grouped_slots, edge_plan, edge.name, true)
+    expect_members(projected_edge.stage, "A", "A", "C")
+    expect_members(projected_edge.cards[1], "B", "B")
+    assert(edge_target == projected_cards[1] and edge_target.label.rows == 2)
+end
+
+local crowded_area = { x = 0, y = 0, w = 300, h = 200 }
+local _, crowded = model.geometry(crowded_area, 8, "right", 3)
+assert(crowded[1].label.rows == 1 and crowded[1].thumbnail.h > 0)
+_, crowded = model.geometry(crowded_area, 10, "right", 3)
+assert(crowded[1].label.h == 0 and crowded[1].thumbnail.h == crowded[1].h)
 
 print("Shelf model tests passed")

@@ -208,6 +208,16 @@ function model.join(state, id, stage_area)
     return true
 end
 
+function model.toggle_split(state)
+    local frames = state.stage and state.stage.frames
+    if not frames then return false end
+    for _, frame in pairs(frames) do
+        frame.x, frame.y = frame.y, frame.x
+        frame.w, frame.h = frame.h, frame.w
+    end
+    return true
+end
+
 function model.split(state, id)
     local index = card_index(state, id)
     if not index or #state.cards[index].members == 1 then
@@ -348,12 +358,17 @@ function model.resize_stage(state, id, area, dx, dy, edge_x, edge_y)
     return resized_x or resized_y
 end
 
-function model.drop_target(state, id, x, y, area, stage_area, slots)
+local function horizontal_strip(edge)
+    return edge == "top" or edge == "bottom"
+end
+
+function model.drop_target(state, id, x, y, area, stage_area, slots, edge)
     if x < area.x or y < area.y or x >= area.x + area.w or y >= area.y + area.h then
         return
     end
     local card = card_index(state, id)
-    if x >= stage_area.x then
+    if x >= stage_area.x and x < stage_area.x + stage_area.w
+        and y >= stage_area.y and y < stage_area.y + stage_area.h then
         if card then
             return { action = "join", source = card }
         end
@@ -361,8 +376,11 @@ function model.drop_target(state, id, x, y, area, stage_area, slots)
     end
 
     local destination = 1
+    local horizontal = horizontal_strip(edge)
+    local position = horizontal and x or y
     for index, rect in ipairs(slots) do
-        if y < rect.y + rect.h / 2 then break end
+        local midpoint = horizontal and rect.x + rect.w / 2 or rect.y + rect.h / 2
+        if position < midpoint then break end
         if index ~= card then
             destination = destination + 1
         end
@@ -390,8 +408,8 @@ local function apply_drop(state, id, stage_area, plan)
     end
 end
 
-function model.drop(state, id, x, y, area, stage_area, slots)
-    local plan = model.drop_target(state, id, x, y, area, stage_area, slots)
+function model.drop(state, id, x, y, area, stage_area, slots, edge)
+    local plan = model.drop_target(state, id, x, y, area, stage_area, slots, edge)
     return plan ~= nil and apply_drop(state, id, stage_area, plan)
 end
 
@@ -406,7 +424,7 @@ local function copy_set(set)
     return result
 end
 
-function model.project_drop(state, id, area, stage_area, slots, plan)
+function model.project_drop(state, id, area, stage_area, slots, plan, edge, native)
     local projected = { stage = state.stage, cards = { table.unpack(state.cards) } }
     if plan.action == "shelve" and #state.stage.members == 1 then
         projected.cards[1] = copy_set(state.cards[1])
@@ -415,7 +433,8 @@ function model.project_drop(state, id, area, stage_area, slots, plan)
     end
     apply_drop(projected, id, stage_area, plan)
 
-    local stage, cards = model.geometry(area, #projected.cards)
+    local label_rows = native and model.label_rows(projected) or 0
+    local stage, cards = model.geometry(area, #projected.cards, edge, label_rows)
     local vacancy, target
     if plan.source then
         vacancy = slots[plan.source]
@@ -431,25 +450,65 @@ function model.project_drop(state, id, area, stage_area, slots, plan)
     return projected, stage, cards, target, vacancy
 end
 
-function model.geometry(area, card_count)
-    local width = math.min(area.w / 5, 240)
-    local stage = { x = area.x + width, y = area.y, w = area.w - width, h = area.h }
-    local cards = {}
-    if card_count == 0 then
-        return stage, cards
+function model.label_rows(state)
+    for _, card in ipairs(state.cards) do
+        if #card.members > 1 then
+            return 3
+        end
+    end
+    return #state.cards > 0 and 2 or 0
+end
+
+function model.geometry(area, card_count, edge, label_rows)
+    local horizontal = horizontal_strip(edge)
+    local thickness = math.min((horizontal and area.h or area.w) / 5, 240)
+    local stage = { x = area.x, y = area.y, w = area.w, h = area.h }
+    local strip = { x = area.x, y = area.y, w = area.w, h = area.h }
+    if horizontal then
+        stage.h = area.h - thickness
+        strip.h = thickness
+        if edge == "bottom" then
+            strip.y = area.y + stage.h
+        else
+            stage.y = area.y + thickness
+        end
+    else
+        stage.w = area.w - thickness
+        strip.w = thickness
+        if edge == "right" then
+            strip.x = area.x + stage.w
+        else
+            stage.x = area.x + thickness
+        end
     end
 
-    local card_height = math.min(width * 3 / 4, area.h / card_count)
-    local top = area.y + (area.h - card_count * card_height) / 2
+    local cards = {}
+    if card_count == 0 then
+        return stage, cards, strip
+    end
+
+    local rows = label_rows or 0
+    local label_height = rows > 0 and rows * 16 + 8 or 0
+    local length = horizontal and area.w or area.h
+    local preferred = horizontal and thickness * 4 / 3 or thickness * 3 / 4 + label_height
+    local extent = math.min(preferred, length / card_count)
+    local card_height = horizontal and thickness or extent
+    rows = math.min(rows, math.max(0, math.floor((card_height - 9) / 16)))
+    label_height = rows > 0 and rows * 16 + 8 or 0
+    local start = (length - card_count * extent) / 2
     for index = 1, card_count do
-        cards[index] = {
-            x = area.x,
-            y = top + (index - 1) * card_height,
-            w = width,
+        local offset = start + (index - 1) * extent
+        local card = {
+            x = strip.x + (horizontal and offset or 0),
+            y = strip.y + (horizontal and 0 or offset),
+            w = horizontal and extent or thickness,
             h = card_height,
         }
+        card.thumbnail = { x = card.x, y = card.y, w = card.w, h = card.h - label_height }
+        card.label = { x = card.x, y = card.y + card.thumbnail.h, w = card.w, h = label_height, rows = rows }
+        cards[index] = card
     end
-    return stage, cards
+    return stage, cards, strip
 end
 
 return model

@@ -1,6 +1,6 @@
 # HyprShelf
 
-HyprShelf gives a Hyprland workspace a stage for the windows you are using and a shelf of smaller cards on the left. Click a card to bring its windows on stage together. The windows you were using take its place, so the other cards stay where you left them.
+HyprShelf gives a Hyprland workspace a stage for the windows you are using and a shelf of smaller cards along one edge. Click a card to bring its windows on stage together. The windows you were using take its place, so the other cards stay where you left them.
 
 Turn Shelf on independently in each workspace. The strip stays reserved while Shelf is on, even with a single window. Toggle it off to return to the previous layout. Hyprland rebuilds that layout's tile tree.
 
@@ -21,6 +21,8 @@ Bind the workspace toggle in your Hyprland Lua configuration.
 hl.bind("CTRL + ALT + S", function() hl.plugin.hyprshelf.toggle() end)
 ```
 
+Right-click a card or the empty strip to choose an edge for that workspace. The menu also lets you show, join, separate or close card windows. Labels identify each application and distinguish windows in a group.
+
 See [setup and controls](docs/setup.md) for build dependencies, startup and the other bindings.
 
 ## Try the demo
@@ -40,6 +42,7 @@ Three terminals open. Focus A and press **Ctrl+Alt+S**. Click B, then C. Each cl
 | Ctrl+Alt+S | Toggle Shelf on the current workspace |
 | Click a card | Bring its group on stage and focus the selected window |
 | Ctrl+click a card | Join its group to the windows already on stage |
+| Super+J or F9 | Toggle the stage group between horizontal and vertical |
 | Ctrl+Alt+G over a grouped card | Split the group into separate cards |
 | Ctrl+Alt+H | Move the focused stage window to the shelf |
 | Ctrl+Alt+Return | Open another terminal |

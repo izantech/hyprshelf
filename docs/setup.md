@@ -2,7 +2,7 @@
 
 ## Install with HyprPM
 
-HyprShelf targets **Hyprland 0.57.2**, revision `11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947`. Install the HyprPM build dependencies, GCC 15 or newer, make, pkg-config, Lua 5.5 and libeis development files. HyprPM prepares matching Hyprland headers and may prompt for administrator authentication when installing headers or updating its cache. [HyprPM documentation](https://wiki.hypr.land/Hyprland-Plugins/Using-Plugins/)
+HyprShelf targets **Hyprland 0.57.2**, revision `11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947`. Install the HyprPM build dependencies, GCC 15 or newer, make, pkg-config, the development files for Lua 5.5, libeis, GTK 3 and GIO (including gio-unix). HyprPM prepares matching Hyprland headers and may prompt for administrator authentication when installing headers or updating its cache. [HyprPM documentation](https://wiki.hypr.land/Hyprland-Plugins/Using-Plugins/)
 
 Git needs read access to the repository while it is private. Configure your Git credentials before running `hyprpm add`.
 
@@ -62,11 +62,23 @@ hl.bind("CTRL + ALT + G", shelf.split)
 hl.bind("CTRL + ALT + H", shelf.shelve)
 ```
 
+Use `shelf.position("right")` in a binding to change the active shelf in Lua-only mode. Valid edges are `left`, `right`, `top` and `bottom`. The layout reads the edge previously saved by the native menu. Lua-only changes apply until the shelf is toggled off.
+
+## Card labels and menu
+
+Right-click a thumbnail or its label. **Show** swaps the card with the stage. **Join stage** adds its windows to the current stage. **Separate windows** turns a grouped card into individual cards. **Close** asks the application to close its window. On a grouped card, choose a window by name and title, or choose **Close entire group**. Applications handle save prompts normally.
+
+Right-click the empty strip for **Strip position**, including when the workspace has no cards. Hover over **Strip position** or a grouped card’s **Close** row to open its submenu beside the main menu. Use Right and Left to enter and leave a submenu with the keyboard, and Enter to choose an action. Escape or a click outside dismisses the menu. Shelf saves the selected edge for each workspace in `$XDG_STATE_HOME/hyprshelf` (by default `~/.local/state/hyprshelf`). Numbered workspaces keep their preference by number and named workspaces by name. A new workspace preference defaults to the left edge.
+
+A single window shows its application icon and name, with its title underneath when different. A small colored tile beside the text follows each window between the strip and stage. Group labels list members in order and show up to three overlapping tiles in their members’ colors. Groups larger than three show the first two members and a count of the remaining windows. Shelf reduces the number of label rows when space is tight.
+
 ## Mouse gestures with the plugin
 
 - Drag a card onto the stage to join its group, or along the strip to change its position.
 - Drag a stage member onto the strip using Hyprland's window-move binding (commonly **Super+left drag**) or a Wayland title bar that requests a window move.
 - Use the compositor's window-resize binding (commonly **Super+right drag**) to move the shared boundary nearest the pressed corner of a grouped pane.
+
+A binding that dispatches `hl.dsp.layout("togglesplit")` (for example Super+J) switches the orientation of the stage group while preserving its proportions and focus.
 
 The drag silhouette follows the pointer. The other windows move aside to show the proposed result. Release over a valid target to apply it.
 

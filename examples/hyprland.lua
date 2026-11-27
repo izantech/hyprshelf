@@ -34,6 +34,8 @@ end
 
 hl.bind("CTRL + ALT + S", action("toggle"))
 hl.bind("CTRL + mouse:272", action("join"), { non_consuming = true })
+hl.bind("SUPER + J", hl.dsp.layout("togglesplit"))
+hl.bind("F9", hl.dsp.layout("togglesplit"))
 hl.bind("CTRL + ALT + G", action("split"))
 hl.bind("CTRL + ALT + H", action("shelve"))
 hl.bind("CTRL + ALT + Return", hl.dsp.exec_cmd("kitty"))

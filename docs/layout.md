@@ -13,7 +13,7 @@ The [Lua model](../shelf/model.lua) holds one stage set and an ordered list of c
 
 ## Placement
 
-`model.geometry` takes a usable rectangle in logical coordinates. The strip is one fifth of its width, capped at 240 logical pixels. It stays reserved with zero cards. Slots are centered vertically and shrink to fit when the stack would exceed the available height.
+`model.geometry` takes a usable rectangle in logical coordinates. The strip occupies one fifth of the dimension perpendicular to its edge, capped at 240 logical pixels. It stays reserved with zero cards. Slots run top to bottom along vertical edges and left to right along horizontal edges. The model centers the slots and shrinks them to fit. Each slot contains a thumbnail and a label immediately below it. All slots share the same label height. Lua-only mode uses the whole slot for the thumbnail.
 
 `model.placements` maps each normalized member rectangle into a stage pane or a card slot. Moving a shared boundary updates those normalized frames, so shelving and restoring a resized group preserves its proportions. The native renderer fits grouped previews to their stage aspect ratio.
 
