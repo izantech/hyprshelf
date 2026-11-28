@@ -80,12 +80,13 @@ def roles(session, *cards):
     session.wait_for(f"cards {cards}", lambda: active_cards() == set(cards))
 
 
-def open_shelf(session, stage, *cards):
+def open_shelf(session, stage, *cards, restored=False):
     for title, color in zip((stage, *cards), ("#18283f", "#26382a", "#432e34")):
         session.open_terminal(title, options=("-o", "cursor_blink_interval=0", "-o", f"background={color}"))
     session.clear_maximized_windows()
     focus(session, stage)
-    session.toggle()
+    if not restored:
+        session.toggle()
     roles(session, *cards)
 
 
@@ -266,10 +267,10 @@ def disappearing_target(session):
 
 def restart_test(session):
     load(session)
-    open_shelf(session, "A", "B")
+    open_shelf(session, "A", "B", restored=True)
     wait_edge(session, "bottom", "A", "B")
     workspace(session, "name:menu-test")
-    open_shelf(session, "D", "E")
+    open_shelf(session, "D", "E", restored=True)
     wait_edge(session, "right", "D", "E")
 
 

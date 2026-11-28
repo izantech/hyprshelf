@@ -164,17 +164,16 @@ def test(session, server, pointer):
         session.wait_for("browser shelved for unload", lambda: rectangle(session.clients()[TITLE]) == shelved[TITLE])
         result = session.ctl("plugin", "unload", str(plugin))
         assert result == "ok", result
-        session.wait_for("dwindle after plugin unload", lambda: session.query("activeworkspace")["tiledLayout"] == "dwindle")
+        expected = "dwindle" if options.packaged else "lua:hyprshelf"
+        session.wait_for("layout after plugin unload", lambda: session.query("activeworkspace")["tiledLayout"] == expected)
         _, _, unloaded = session.snapshot("Plugin unloaded")
         assert unloaded.keys() == enabled.keys(), unloaded
-        assert all("hyprshelf-card" not in client["tags"] for client in session.clients().values())
         if options.packaged:
+            assert not session.card_titles()
             assert session.ctl("plugin", "load", str(plugin)) == "ok"
-            session.toggle()
             session.wait_for("live preview after reloading", lambda: card_frame({"left", "blue", "right"}))
         else:
-            session.toggle()
-            layout, focus, fallback = session.snapshot("Shelf re-enabled in Lua")
+            layout, focus, fallback = session.snapshot("Shelf restored in Lua")
             assert layout == "lua:hyprshelf" and focus == "C" and fallback[TITLE][0] < fallback["C"][0], fallback
             session.wait_for("Lua preview after unloading", lambda: card_frame({"narrow"}))
 

@@ -4,6 +4,7 @@ Run commands from the repository root. The pure Lua model suite exercises state 
 
 ```sh
 lua tests/model.lua
+sh tests/preferences.sh
 ```
 
 The integration fixtures start a nested Hyprland with private XDG directories and send input to that instance. They require a parent Wayland socket, Python, Kitty, wlrctl and wtype. Visual checks also use grim and Pillow. The browser fixture needs a Wayland Chromium-based browser. Use a fixture's `--help` for executable overrides.
@@ -21,6 +22,7 @@ python tests/preview.py "$parent" --plugin "$plugin" --packaged --scale 1.6
 
 | Fixture in [tests](../tests/) | What it checks |
 | --- | --- |
+| `workspace_state.py` | Enablement across restarts and reloads, named and special workspaces, and hidden-workspace promotion without focus or pointer changes. Run in Lua-only and packaged modes. |
 | `milestone-1.py` | A → B → C swaps, stable slots, focus and layout restoration |
 | `groups.py` | Join, split, restore, close and move. The optional plugin adds drag and resize coverage. |
 | `menu.py` | Four strip positions, label and card input, keyboard navigation, close actions, stale targets and persisted workspace preferences across a compositor restart. Use `--frames DIRECTORY --save-dialog` for captures and the GTK confirmation client. |

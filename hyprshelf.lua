@@ -24,21 +24,36 @@ local focus_switch_soft = 1 << 8
 local focus_switch_hard = 1 << 9
 
 local function selector(workspace)
+    if workspace.special then return workspace.addressable_name end
     return workspace.id and tostring(workspace.id) or "name:" .. workspace.addressable_name
+end
+
+local function visible_workspace(monitor)
+    return monitor and (monitor.active_special_workspace or monitor.active_workspace)
+end
+
+local function state_directory()
+    local base = os.getenv("XDG_STATE_HOME") or ""
+    if base:sub(1, 1) ~= "/" then
+        local home = os.getenv("HOME") or ""
+        if home:sub(1, 1) ~= "/" then return end
+        base = home .. "/.local/state"
+    end
+    return base .. "/hyprshelf"
+end
+
+local function hex(key)
+    return (key:gsub(".", function(byte) return ("%02x"):format(byte:byte()) end))
 end
 
 local edges = { left = true, right = true, top = true, bottom = true }
 
 local function saved_edge(key)
-    local base = os.getenv("XDG_STATE_HOME") or ""
-    if base:sub(1, 1) ~= "/" then
-        local home = os.getenv("HOME")
-        if not home then return "left" end
-        base = home .. "/.local/state"
-    end
-    local encoded = key:gsub(".", function(byte) return ("%02x"):format(byte:byte()) end)
+    local base = state_directory()
+    if not base then return "left" end
+    local encoded = hex(key)
     encoded = encoded:gsub(string.rep(".", 120), "%0/")
-    local file = io.open(base .. "/hyprshelf/" .. encoded .. ".edge", "r")
+    local file = io.open(base .. "/" .. encoded .. ".edge", "r")
     if not file then return "left" end
     local edge = file:read(7)
     file:close()
@@ -46,7 +61,7 @@ local function saved_edge(key)
 end
 
 local function get_entry(workspace)
-    if not workspace or workspace.special or not workspace.addressable_name then
+    if not workspace or not workspace.addressable_name then
         return
     end
     local entry = enabled[selector(workspace)]
@@ -200,15 +215,15 @@ hl.window_rule({
     no_follow_mouse = true,
 })
 
-hl.layout.register("hyprshelf", {
-    recalculate = function(ctx)
+local layout = {
+    recalculate = function(ctx, expected_workspace)
         local ids, targets, windows = {}, {}, {}
         local workspace
         for _, target in ipairs(ctx.targets) do
             local window = target.window
             local id = is_eligible(window)
             local member_workspace = id and window.workspace
-            if member_workspace then
+            if member_workspace and (not expected_workspace or member_workspace == expected_workspace) then
                 ids[#ids + 1] = id
                 targets[id] = target
                 windows[id] = window
@@ -219,11 +234,12 @@ hl.layout.register("hyprshelf", {
         if not workspace and #ctx.targets == 0 then
             local box = ctx.area
             local monitor = hl.get_monitor_at(box.x + box.w / 2, box.y + box.h / 2)
-            local empty = monitor and get_entry(monitor.active_workspace)
+            local empty = monitor and get_entry(visible_workspace(monitor))
             if empty and not empty.state.stage then empty_strip(empty, box) end
         end
         local entry = get_entry(workspace)
         if not entry then
+            if expected_workspace then return end
             for index, target in ipairs(ctx.targets) do
                 target:place(ctx:column(index, #ctx.targets))
             end
@@ -252,6 +268,7 @@ hl.layout.register("hyprshelf", {
         local rows = plugin and plugin.labels and model.label_rows(entry.state) or 0
         local stage, cards, strip = model.geometry(area, #entry.state.cards, entry.edge, rows)
         local native = plugin ~= nil
+        entry.context = not native and ctx or nil
         local stage_boxes = model.placements(entry.state.stage, stage)
         local stage_window = windows[entry.state.stage.focus]
         local next_cards = {}
@@ -316,7 +333,8 @@ hl.layout.register("hyprshelf", {
         end
         return message == refresh_message
     end,
-})
+}
+hl.layout.register("hyprshelf", layout)
 
 local function hide_drop_preview(press)
     if not press or not press.plan then return end
@@ -398,7 +416,7 @@ local function reconcile_departure(window, destination)
                             entry.window_count = 0
                             empty_strip(entry, entry.area)
                         elseif refocus and entry.stage_window ~= hl.get_active_window()
-                            and workspace == hl.get_active_workspace() and not hl.get_active_special_workspace()
+                            and workspace == visible_workspace(hl.get_active_monitor())
                             and not workspace.has_fullscreen and is_eligible(entry.stage_window) then
                             hl.dispatch(hl.dsp.focus({ window = entry.stage_window }))
                         end
@@ -414,8 +432,7 @@ hl.on("window.close", reconcile_departure)
 hl.on("window.move_to_workspace", reconcile_departure)
 
 local function visible_entry(monitor)
-    if not monitor or monitor.active_special_workspace then return end
-    local workspace = monitor.active_workspace
+    local workspace = visible_workspace(monitor)
     if workspace and workspace.tiled_layout == layout_name and not workspace.has_fullscreen then
         return get_entry(workspace)
     end
@@ -423,7 +440,7 @@ end
 
 local function refresh(entry, changed)
     if not changed then return false end
-    if hl.get_active_workspace() ~= entry.workspace then
+    if visible_workspace(hl.get_active_monitor()) ~= entry.workspace then
         hl.dispatch(hl.dsp.focus({ workspace = selector(entry.workspace) }))
     end
     entry.refreshing = true
@@ -703,7 +720,7 @@ hl.on("window.active", function(window, reason)
     -- Refocus can emit another event while the compositor is processing the click.
     hl.timer(function()
         if get_entry(workspace) ~= entry or workspace.tiled_layout ~= layout_name or workspace.has_fullscreen
-            or hl.get_active_workspace() ~= workspace or hl.get_active_special_workspace()
+            or visible_workspace(hl.get_active_monitor()) ~= workspace
             or hl.get_active_window() ~= activated then
             return
         end
@@ -713,25 +730,39 @@ hl.on("window.active", function(window, reason)
     end, { timeout = 1, type = "oneshot" })
 end)
 
-function Shelf.toggle()
-    local workspace = hl.get_active_workspace()
-    if not workspace or workspace.special or hl.get_active_special_workspace() then
-        return
+function Shelf.show(address)
+    if type(address) ~= "string" then return false end
+    address = address:gsub("^address:", ""):lower()
+    if not address:match("^0x%x+$") then return false end
+    local window = hl.get_window("address:" .. address)
+    local id = is_eligible(window)
+    local entry = id and get_entry(window.workspace)
+    if not entry or window.workspace.tiled_layout ~= layout_name or not model.promote(entry.state, id) then
+        return false
     end
 
+    entry.refreshing = true
+    local plugin = renderer()
+    if plugin then
+        plugin.refresh_window(window.address)
+    elseif entry.context then
+        layout.recalculate(entry.context, entry.workspace)
+    end
+    entry.refreshing = nil
+    return true
+end
+
+local function enable(workspace)
+    if not workspace or not workspace.addressable_name then return false end
     local key = selector(workspace)
     local entry = enabled[key]
-    if entry then
-        disable(key, entry)
-        if entry.workspace == workspace then
-            return
-        end
-    end
+    if entry and entry.workspace == workspace then return true end
 
     local previous_layout = workspace.tiled_layout
     if not previous_layout or previous_layout == "unknown" or previous_layout == layout_name then
-        return
+        return false
     end
+    if entry then disable(key, entry) end
     local active = hl.get_active_window()
     entry = {
         key = key,
@@ -753,8 +784,105 @@ function Shelf.toggle()
         rules[key]:set_enabled(true)
     end
     local plugin = renderer()
-    if not entry.state.stage and plugin and plugin.work_area then empty_strip(entry, plugin.work_area()) end
+    if not entry.state.stage and plugin and plugin.work_area then empty_strip(entry, plugin.work_area(key)) end
+    return true
 end
+
+local directory = state_directory()
+local state_file = directory and directory .. "/enabled-workspaces"
+
+local function read_enabled()
+    local keys = {}
+    local file = state_file and io.open(state_file, "r")
+    if not file then return keys end
+    for line in file:lines() do
+        if #line % 2 == 0 and line:match("^%x+$") then
+            local key = line:gsub("..", function(byte) return string.char(tonumber(byte, 16)) end)
+            if not key:find("%z") and
+                (key:match("^%d+$") or key:match("^name:.+$") or key:match("^special:.+$")) then
+                keys[key] = true
+            end
+        end
+    end
+    file:close()
+    return keys
+end
+
+local saved = read_enabled()
+
+local function shell_quote(value)
+    return "'" .. value:gsub("'", "'\\''") .. "'"
+end
+
+local function write_enabled()
+    if not state_file then return false end
+    local lines = {}
+    for key in pairs(saved) do lines[#lines + 1] = hex(key) .. "\n" end
+    table.sort(lines)
+    local data = table.concat(lines)
+    local plugin = renderer()
+    if plugin then return plugin.save_enabled(data) end
+
+    local pipe = io.popen("mkdir -p -- " .. shell_quote(directory)
+        .. " && mktemp -- " .. shell_quote(directory .. "/.enabled-XXXXXX"))
+    if not pipe then return false end
+    local temporary = pipe:read("*l")
+    pipe:close()
+    if not temporary then return false end
+    local file = io.open(temporary, "w")
+    local written = file and file:write(data)
+    local closed = file and file:close()
+    if written and closed and os.rename(temporary, state_file) then return true end
+    os.remove(temporary)
+    return false
+end
+
+local function restore_workspace(workspace)
+    if workspace.addressable_name and saved[selector(workspace)] then enable(workspace) end
+end
+
+local function restore()
+    for _, workspace in ipairs(hl.get_workspaces()) do restore_workspace(workspace) end
+end
+
+local restore_pending
+local function restore_soon()
+    if restore_pending then return end
+    restore_pending = true
+    hl.timer(function()
+        restore_pending = nil
+        restore()
+    end, { timeout = 1, type = "oneshot" })
+end
+
+hl.on("config.reloaded", restore_soon)
+hl.on("workspace.created", restore_soon)
+hl.on("monitor.layout_changed", restore_soon)
+
+function Shelf.toggle()
+    local workspace = visible_workspace(hl.get_active_monitor())
+    if not workspace or not workspace.addressable_name then return end
+    local key = selector(workspace)
+    local previous = saved[key]
+    local entry = get_entry(workspace)
+    if not previous and not entry then
+        local layout = workspace.tiled_layout
+        if not layout or layout == "unknown" or layout == layout_name then return end
+    end
+
+    saved[key] = not previous and true or nil
+    if not write_enabled() then
+        saved[key] = previous
+        error("unable to save enabled Shelf workspaces")
+    end
+    if saved[key] then
+        enable(workspace)
+    elseif entry then
+        disable(key, entry)
+    end
+end
+
+restore_soon()
 
 package.loaded.hyprshelf = Shelf
 return Shelf

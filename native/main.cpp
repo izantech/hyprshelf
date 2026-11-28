@@ -44,6 +44,7 @@
 #include <hyprland/src/render/pass/SurfacePassElement.hpp>
 #include <hyprland/src/workspace/HLWorkspace.hpp>
 #include <hyprland/src/state/MonitorState.hpp>
+#include <hyprland/src/state/WorkspaceState.hpp>
 
 #include "preferences.hpp"
 #include "labels.hpp"
@@ -406,16 +407,24 @@ PHLMONITOR monitorAt(const Vector2D& position) {
     return State::monitorState()->query().vec(position).run();
 }
 
-std::string visibleStripKey(const PHLMONITOR& monitor) {
-    if (!monitor || monitor->m_activeSpecialWorkspace || !monitor->m_activeWorkspace)
+PHLWORKSPACE visibleWorkspace(const PHLMONITOR& monitor) {
+    if (!monitor)
         return {};
-    const auto& workspace = monitor->m_activeWorkspace;
-    if (Fullscreen::controller()->hasFullscreen(workspace))
-        return {};
+    return monitor->m_activeSpecialWorkspace ? monitor->m_activeSpecialWorkspace : monitor->m_activeWorkspace;
+}
+
+std::string workspaceKey(const PHLWORKSPACE& workspace) {
+    if (workspace->type() == Workspace::eWorkspaceType::SPECIAL)
+        return workspace->addressableName();
     const auto id = workspace->id();
     if (const auto numbered = std::get_if<Workspace::SWorkspaceNumberedID>(&id))
         return std::to_string(numbered->value);
     return "name:" + workspace->addressableName();
+}
+
+std::string visibleStripKey(const PHLMONITOR& monitor) {
+    const auto workspace = visibleWorkspace(monitor);
+    return workspace && !Fullscreen::controller()->hasFullscreen(workspace) ? workspaceKey(workspace) : "";
 }
 
 const ShelfMenu::Card* stripCardAt(const ShelfMenu::Strip& strip, const Vector2D& position) {
@@ -988,7 +997,7 @@ bool gestureAvailable() {
     if (!getRole(window.get()))
         return false;
     const auto monitor = window->m_workspace->m_monitor.lock();
-    return monitor && monitor->m_activeWorkspace == window->m_workspace && !monitor->m_activeSpecialWorkspace;
+    return visibleWorkspace(monitor) == window->m_workspace;
 }
 
 void cancelUnavailableGesture() {
@@ -1812,7 +1821,7 @@ constexpr char layoutChunk[] = {
     , 0
 };
 
-int shelfAction(lua_State* lua, const char* action) {
+int shelfAction(lua_State* lua, const char* action, bool forwardAddress = false) {
     luaL_getsubtable(lua, LUA_REGISTRYINDEX, LUA_LOADED_TABLE);
     lua_getfield(lua, -1, "hyprshelf");
     if (!lua_istable(lua, -1)) {
@@ -1823,9 +1832,35 @@ int shelfAction(lua_State* lua, const char* action) {
         lua_call(lua, 0, 1);
         lua_call(lua, 1, 1);
     }
+    if (!action)
+        return 0;
     lua_getfield(lua, -1, action);
-    lua_call(lua, 0, 1);
+    if (forwardAddress)
+        lua_pushvalue(lua, 1);
+    lua_call(lua, forwardAddress ? 1 : 0, 1);
     return 1;
+}
+
+UP<SEventLoopDoLaterLock> initializePending;
+CHyprSignalListener initializeAfterReload;
+
+void scheduleInitialization() {
+    if (initializePending)
+        return;
+    initializePending = g_pEventLoopManager->doLaterLock([] {
+        initializePending.reset();
+        const auto manager = Config::Lua::mgr();
+        if (!manager)
+            return;
+        auto& caller = manager->caller();
+        auto* lua = caller.state();
+        if (!lua)
+            return;
+        const int base = lua_gettop(lua);
+        lua_pushcfunction(lua, [](lua_State* state) { return shelfAction(state, nullptr); });
+        (void)caller.callPushed(0, Config::Lua::CLuaCaller::LUA_TIMEOUT_EVENT_CALLBACK_MS, "hyprshelf initialization");
+        lua_settop(lua, base);
+    });
 }
 
 constexpr std::pair<const char*, PLUGIN_LUA_FN> luaBindings[]{
@@ -1838,11 +1873,27 @@ constexpr std::pair<const char*, PLUGIN_LUA_FN> luaBindings[]{
     {"clear", luaClear},
     {"loaded", luaLoaded},
     {"save_edge", saveStripEdge},
+    {"save_enabled", saveEnabledWorkspaces},
+    {"show", [](lua_State* lua) { return shelfAction(lua, "show", true); }},
+    {"refresh_window", [](lua_State* lua) {
+        if (const auto window = findWindow(readAddress(lua)); window && window->m_workspace)
+            if (const auto space = window->m_workspace->space())
+                space->recalculate();
+        return 0;
+    }},
     {"labels", ShelfLabels::set},
     {"strip", setStrip},
     {"work_area", [](lua_State* lua) {
-        const auto monitor = Desktop::focusState()->monitor();
-        const auto workspace = monitor ? monitor->m_activeWorkspace : nullptr;
+        const char* key = luaL_optstring(lua, 1, nullptr);
+        auto workspace = key ? PHLWORKSPACE{} : visibleWorkspace(Desktop::focusState()->monitor());
+        for (const auto& ref : State::Workspace::state()->workspaces()) {
+            if (!key)
+                break;
+            if (const auto candidate = ref.lock(); candidate && workspaceKey(candidate) == std::string_view{key}) {
+                workspace = candidate;
+                break;
+            }
+        }
         if (!workspace || !workspace->space())
             return 0;
         const auto box = workspace->space()->workArea();
@@ -1995,10 +2046,14 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE pluginHandle) {
     });
     workspaceChanged = Event::bus()->m_events.workspace.active.listen([](PHLWORKSPACE) { workspaceVisibilityChanged(); });
     specialChanged = Event::bus()->m_events.workspace.specialActive.listen([](PHLWORKSPACE, PHLMONITOR) { workspaceVisibilityChanged(); });
+    initializeAfterReload = Event::bus()->m_events.config.reloaded.listen(scheduleInitialization);
+    scheduleInitialization();
     return {"hyprshelf", "Full-size Wayland previews for HyprShelf", "izantech", "0.1"};
 }
 
 APICALL EXPORT void PLUGIN_EXIT() {
+    initializeAfterReload.reset();
+    initializePending.reset();
     buttons.reset();
     motion.reset();
     closeWindow.reset();

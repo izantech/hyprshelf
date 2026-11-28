@@ -22,7 +22,7 @@ hl.bind("CTRL + ALT + G", function() hl.plugin.hyprshelf.split() end)
 hl.bind("CTRL + ALT + H", function() hl.plugin.hyprshelf.shelve() end)
 ```
 
-Toggle Shelf on a regular workspace. Joining or splitting acts on the card under the pointer. Shelving acts on the focused stage member. Newly opened tiled windows take the stage. Floating and pinned windows retain their normal behavior.
+Toggle Shelf on the current workspace, including a visible special workspace. Joining or splitting acts on the card under the pointer. Shelving acts on the focused stage member. Newly opened tiled windows take the stage. Floating and pinned windows retain their normal behavior.
 
 If your configuration already runs `hyprpm reload` at startup, it will load HyprShelf along with your other enabled plugins. Otherwise, add this hook.
 
@@ -32,7 +32,7 @@ hl.on("hyprland.start", function()
 end)
 ```
 
-Run `hyprpm update` to refresh managed plugins. Loading or unloading a plugin reloads the configuration. Toggle Shelf again on the workspaces where you want it active.
+Run `hyprpm update` to refresh managed plugins. Loading or unloading a plugin reloads the configuration. Shelf automatically restores enabled workspaces after a restart or reload.
 
 ## Build from a checkout
 
@@ -63,6 +63,42 @@ hl.bind("CTRL + ALT + H", shelf.shelve)
 ```
 
 Use `shelf.position("right")` in a binding to change the active shelf in Lua-only mode. Valid edges are `left`, `right`, `top` and `bottom`. The layout reads the edge previously saved by the native menu. Lua-only changes apply until the shelf is toggled off.
+
+## Put a window on stage from a script
+
+Hyprland 0.57.2 supports `hyprctl repl` for calling Lua and reading its result.
+
+```sh
+hyprctl repl 'return hl.plugin.hyprshelf.show("0x1234")'
+```
+
+Pass the address from `hyprctl clients -j`, with or without the `address:` prefix.
+The action returns `true` when it promotes a card and `false` when nothing changes.
+It leaves the active window, visible workspaces and pointer in place. In Lua-only mode,
+call `package.loaded.hyprshelf.show` instead.
+
+For example, select the GitFourchette window for a profile on workspace 4.
+
+```sh
+profile=work
+address=$(hyprctl clients -j | jq -er --arg profile "$profile" '
+  first(.[] | select(
+    .mapped and .class == "org.gitfourchette.gitfourchette" and .workspace.id == 4
+    and ((.title | startswith($profile + " · ")) or
+         (.title | startswith($profile + " — ")))
+    and (.address | test("^0x[0-9a-fA-F]+$"))
+  ) | .address)
+') && hyprctl repl "return hl.plugin.hyprshelf.show(\"$address\")"
+```
+
+## Saved workspaces
+
+Both modes save enabled workspaces in `$XDG_STATE_HOME/hyprshelf/enabled-workspaces`
+(default `~/.local/state/hyprshelf/enabled-workspaces`). Shelf restores existing
+workspaces at startup and applies saved settings to workspaces created later.
+Lua-only writes use `mkdir` and `mktemp`. The enabled list contains workspace keys,
+with one hexadecimal-encoded key per line. Strip edges continue to use separate
+`.edge` files. Stage and card membership are rebuilt from the windows present.
 
 ## Card labels and menu
 
