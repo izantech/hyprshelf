@@ -60,10 +60,17 @@ inline int saveStripEdge(lua_State* lua) {
     return 0;
 }
 
-inline int saveEnabledWorkspaces(lua_State* lua) {
-    size_t size;
-    const char* data = luaL_checklstring(lua, 1, &size);
+inline int saveProfileState(lua_State* lua) {
+    size_t filenameSize, dataSize;
+    const char* filenameBytes = luaL_checklstring(lua, 1, &filenameSize);
+    const char* data = luaL_checklstring(lua, 2, &dataSize);
+    const std::string_view filename{filenameBytes, filenameSize};
+    constexpr std::string_view prefix = "enabled-workspaces.";
+    const auto name = filename.starts_with(prefix) ? filename.substr(prefix.size()) : std::string_view{};
+    const bool valid = filename == "active-profile" || filename == "enabled-workspaces" ||
+        (!name.empty() && name.size() <= 32 &&
+         name.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") == name.npos);
     const auto dir = stateDirectory();
-    lua_pushboolean(lua, !dir.empty() && savePreference(dir, "enabled-workspaces", {data, size}));
+    lua_pushboolean(lua, valid && !dir.empty() && savePreference(dir, std::string{filename}, {data, dataSize}));
     return 1;
 }

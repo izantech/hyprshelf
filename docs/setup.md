@@ -32,7 +32,7 @@ hl.on("hyprland.start", function()
 end)
 ```
 
-Run `hyprpm update` to refresh managed plugins. Loading or unloading a plugin reloads the configuration. Shelf automatically restores enabled workspaces after a restart or reload.
+Run `hyprpm update` to refresh managed plugins, then log out and back in to load the new HyprShelf binary. The packaged library contains GNU-unique symbols, which can keep the old binary mapped after an unload. Reloading the configuration or unloading and loading the same plugin path can leave the old code running. Shelf restores the active profile once its layout loads.
 
 ## Build from a checkout
 
@@ -91,14 +91,37 @@ address=$(hyprctl clients -j | jq -er --arg profile "$profile" '
 ') && hyprctl repl "return hl.plugin.hyprshelf.show(\"$address\")"
 ```
 
-## Saved workspaces
+## Switch Shelf profiles from a script
 
-Both modes save enabled workspaces in `$XDG_STATE_HOME/hyprshelf/enabled-workspaces`
-(default `~/.local/state/hyprshelf/enabled-workspaces`). Shelf restores existing
-workspaces at startup and applies saved settings to workspaces created later.
-Lua-only writes use `mkdir` and `mktemp`. The enabled list contains workspace keys,
-with one hexadecimal-encoded key per line. Strip edges continue to use separate
-`.edge` files. Stage and card membership are rebuilt from the windows present.
+```sh
+hyprctl repl 'return hl.plugin.hyprshelf.profile("work")'
+hyprctl repl 'return hl.plugin.hyprshelf.profile()'
+```
+
+Pass a name of 1–32 ASCII letters, digits, underscores or hyphens. Names are
+case-sensitive. Switching returns `true` on success or if the profile is already
+active, and `false` for an invalid name or a storage failure. Calling without
+arguments returns the active name. In Lua-only mode, use
+`package.loaded.hyprshelf.profile` in the same commands.
+
+Each profile remembers which workspaces have Shelf enabled. Ctrl+Alt+S changes
+the current workspace in the active profile. A new profile copies the active
+set so you can adjust just the workspaces that differ. The `default` profile
+starts with the existing saved set, or an empty set on a fresh install.
+
+Switching preserves focus, visible workspaces and pointer position. A workspace
+with Shelf enabled in both profiles keeps its stage and cards. In a layout
+script, select the Shelf profile after moving the windows and before calling
+`show` to pick the stage window.
+
+Both modes store state in `$XDG_STATE_HOME/hyprshelf` (by default
+`~/.local/state/hyprshelf`). `active-profile` contains the active name.
+`enabled-workspaces` holds the `default` set, and `enabled-workspaces.<name>`
+holds each other profile's set. Each line is one hexadecimal-encoded workspace
+key. Shelf restores the last active profile on startup and applies it when
+workspaces appear. Strip edges are shared across profiles and stay in separate
+`.edge` files. Stage and card membership are rebuilt from the windows present
+after a compositor or configuration restart.
 
 ## Card labels and menu
 

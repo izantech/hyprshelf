@@ -16,10 +16,23 @@ directly. Lua-only mode places its windows using the workspace's last layout con
 
 Closing or moving a window removes it from its old set. Monitor migration recalculates positions from the workspace's new usable area. Fullscreen uses the compositor's fullscreen placement, and Shelf resumes when fullscreen ends.
 
-Disabling Shelf removes card tags, clears native window roles and disables the workspace layout rule. The underlying layout becomes effective again. A removed workspace or configuration unload also releases the session state. Groups last for the current configuration session. The enabled set is written
-atomically on explicit toggles. Keys use the workspace number, `name:<name>` or
-`special:<name>`. Keeping the monitor out of the key preserves the setting across
-monitor migration. Restoration enables saved workspaces explicitly on startup,
-config reload and workspace creation.
+Disabling Shelf removes card tags, clears native window roles and disables the workspace layout rule. The underlying layout becomes effective again. A removed workspace or configuration unload also releases the session state. Groups last for the current configuration session.
+
+## Profile storage and restoration
+
+The profile store writes workspace keys as sorted hexadecimal lines. Keys use
+the workspace number, `name:<name>` or `special:<name>`, so moving a workspace
+between monitors preserves its saved setting. The original `enabled-workspaces`
+file remains the `default` profile. Named profiles use
+`enabled-workspaces.<name>`. A missing or invalid `active-profile` marker selects
+`default`. A new named profile copies the active set, including saved workspaces
+that do not currently exist.
+
+Toggles atomically replace the active set file. Switching to a new profile saves
+its set before atomically replacing the active marker. After committing the
+marker, the adapter disables entries absent from the new set and enables
+matching workspaces that exist. It leaves existing entries in the intersection
+in place. Startup, config reload, monitor layout changes and workspace creation
+restore from the active set. Strip-edge files are shared across profiles.
 
 [State and geometry](layout.md) · [Documentation index](README.md)

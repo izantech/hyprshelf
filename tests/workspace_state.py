@@ -77,6 +77,86 @@ def test_hidden(session):
     assert view() == current_view
 
 
+def test_profiles(options, home):
+    state = home / ".local/state/hyprshelf"
+    state.mkdir(parents=True)
+    (state / "enabled-workspaces").write_text("31\n34\n35\n")
+    with StateSession(options, home) as session:
+        session.load()
+        session.expect_layout("1")
+        session.expect_layout("4")
+
+        def profile(*args):
+            arguments = ", ".join("nil" if arg is None else json.dumps(arg) for arg in args)
+            return session.ctl("repl", f"return {session.shelf}.profile({arguments})")
+
+        assert profile() == "default"
+        assert profile("A") == "true"
+        assert profile("B") == "true"
+        session.toggle()
+        session.expect_layout("1", "dwindle")
+        session.switch("4")
+        for title in ("First", "Second"):
+            session.open_terminal(title)
+        session.clear_maximized_windows()
+        session.wait_for("one card", lambda: len(session.card_titles()) == 1)
+        session.switch("2")
+        session.open_terminal("Anchor")
+        session.clear_maximized_windows()
+
+        def snapshot():
+            return (
+                session.focus(), session.query("cursorpos"),
+                [(m["name"], m["activeWorkspace"], m["specialWorkspace"]) for m in session.query("monitors")],
+                session.card_titles(), session.positions(),
+            )
+
+        before = snapshot()
+        for name, layout in (("A", SHELF), ("B", "dwindle")):
+            assert profile(name) == "true"
+            assert session.layout("1") == layout
+            assert snapshot() == before
+            assert profile(name) == "true"
+            assert profile("../invalid") == "false"
+            assert profile(None) == "false"
+            assert snapshot() == before
+        card, = session.card_titles()
+        assert profile("A") == "true"
+        assert session.show(session.clients()[card]["address"]) == "true"
+        after = snapshot()
+        assert after[:3] == before[:3], (before[:3], after[:3])
+        assert profile("B") == "true"
+        assert session.layout("5") is None
+        session.switch("5")
+        session.expect_layout("5")
+        session.toggle()
+        session.expect_layout("5", "dwindle")
+        assert profile("A") == "true"
+        session.expect_layout("5")
+        assert profile("B") == "true"
+        session.expect_layout("5", "dwindle")
+        assert (state / "enabled-workspaces.A").read_text() == "31\n34\n35\n"
+        assert (state / "enabled-workspaces.B").read_text() == "34\n"
+
+    with StateSession(options, home) as session:
+        session.load()
+        session.expect_layout("4")
+        session.expect_layout("1", "dwindle")
+        getter = f"return {session.shelf}.profile()"
+        assert session.ctl("repl", getter) == "B"
+        assert session.ctl("reload") == "ok"
+        session.expect_layout("4")
+        assert session.ctl("repl", getter) == "B"
+        if options.packaged:
+            assert session.ctl("plugin", "unload", str(options.plugin)) == "ok"
+            session.expect_layout("4", "dwindle")
+            session.load()
+            session.expect_layout("4")
+            assert session.ctl("repl", getter) == "B"
+        session.switch("5")
+        session.expect_layout("5", "dwindle")
+
+
 def test(options, home):
     state = home / ".local/state/hyprshelf/enabled-workspaces"
     with StateSession(options, home) as session:
@@ -132,4 +212,6 @@ if __name__ == "__main__":
         options.plugin = options.plugin.resolve()
     with tempfile.TemporaryDirectory(prefix="hyprshelf-state-") as home:
         test(options, Path(home))
+    with tempfile.TemporaryDirectory(prefix="hyprshelf-profiles-") as home:
+        test_profiles(options, Path(home))
     print("PASS")

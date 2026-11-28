@@ -1809,6 +1809,10 @@ int luaProject(lua_State* lua) {
 constexpr char modelChunk[] = {
 #embed "../shelf/model.lua"
 };
+constexpr char profilesChunk[] = {
+#embed "../shelf/profiles.lua"
+};
+
 constexpr char layoutChunk[] = {
 #embed "../hyprshelf.lua"
 };
@@ -1821,7 +1825,7 @@ constexpr char layoutChunk[] = {
     , 0
 };
 
-int shelfAction(lua_State* lua, const char* action, bool forwardAddress = false) {
+int shelfAction(lua_State* lua, const char* action, int arguments = 0) {
     luaL_getsubtable(lua, LUA_REGISTRYINDEX, LUA_LOADED_TABLE);
     lua_getfield(lua, -1, "hyprshelf");
     if (!lua_istable(lua, -1)) {
@@ -1830,14 +1834,17 @@ int shelfAction(lua_State* lua, const char* action, bool forwardAddress = false)
             luaL_loadbufferx(lua, modelChunk, sizeof(modelChunk), "@shelf/model.lua", "t") != LUA_OK)
             return lua_error(lua);
         lua_call(lua, 0, 1);
-        lua_call(lua, 1, 1);
+        if (luaL_loadbufferx(lua, profilesChunk, sizeof(profilesChunk), "@shelf/profiles.lua", "t") != LUA_OK)
+            return lua_error(lua);
+        lua_call(lua, 0, 1);
+        lua_call(lua, 2, 1);
     }
     if (!action)
         return 0;
     lua_getfield(lua, -1, action);
-    if (forwardAddress)
-        lua_pushvalue(lua, 1);
-    lua_call(lua, forwardAddress ? 1 : 0, 1);
+    for (int i = 1; i <= arguments; ++i)
+        lua_pushvalue(lua, i);
+    lua_call(lua, arguments, 1);
     return 1;
 }
 
@@ -1873,8 +1880,9 @@ constexpr std::pair<const char*, PLUGIN_LUA_FN> luaBindings[]{
     {"clear", luaClear},
     {"loaded", luaLoaded},
     {"save_edge", saveStripEdge},
-    {"save_enabled", saveEnabledWorkspaces},
-    {"show", [](lua_State* lua) { return shelfAction(lua, "show", true); }},
+    {"save_profile_state", saveProfileState},
+    {"profile", [](lua_State* lua) { return shelfAction(lua, "profile", lua_gettop(lua) > 0); }},
+    {"show", [](lua_State* lua) { return shelfAction(lua, "show", lua_gettop(lua) > 0); }},
     {"refresh_window", [](lua_State* lua) {
         if (const auto window = findWindow(readAddress(lua)); window && window->m_workspace)
             if (const auto space = window->m_workspace->space())

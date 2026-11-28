@@ -4,10 +4,11 @@ if type(existing) == "table" then
     return existing
 end
 
-local model = ...
+local model, profiles = ...
 if type(model) ~= "table" then
     local directory = debug.getinfo(1, "S").source:match("^@(.*/)") or ""
     model = dofile(directory .. "shelf/model.lua")
+    profiles = dofile(directory .. "shelf/profiles.lua")
 end
 local layout_name = "lua:hyprshelf"
 local card_tag = "hyprshelf-card"
@@ -789,39 +790,15 @@ local function enable(workspace)
 end
 
 local directory = state_directory()
-local state_file = directory and directory .. "/enabled-workspaces"
-
-local function read_enabled()
-    local keys = {}
-    local file = state_file and io.open(state_file, "r")
-    if not file then return keys end
-    for line in file:lines() do
-        if #line % 2 == 0 and line:match("^%x+$") then
-            local key = line:gsub("..", function(byte) return string.char(tonumber(byte, 16)) end)
-            if not key:find("%z") and
-                (key:match("^%d+$") or key:match("^name:.+$") or key:match("^special:.+$")) then
-                keys[key] = true
-            end
-        end
-    end
-    file:close()
-    return keys
-end
-
-local saved = read_enabled()
-
 local function shell_quote(value)
     return "'" .. value:gsub("'", "'\\''") .. "'"
 end
 
-local function write_enabled()
-    if not state_file then return false end
-    local lines = {}
-    for key in pairs(saved) do lines[#lines + 1] = hex(key) .. "\n" end
-    table.sort(lines)
-    local data = table.concat(lines)
+local function write_state(filename, data)
+    if not directory then return false end
+    local state_file = directory .. "/" .. filename
     local plugin = renderer()
-    if plugin then return plugin.save_enabled(data) end
+    if plugin and plugin.save_profile_state then return plugin.save_profile_state(filename, data) end
 
     local pipe = io.popen("mkdir -p -- " .. shell_quote(directory)
         .. " && mktemp -- " .. shell_quote(directory .. "/.enabled-XXXXXX"))
@@ -837,8 +814,10 @@ local function write_enabled()
     return false
 end
 
+local profile = profiles.open(directory, write_state, hex)
+
 local function restore_workspace(workspace)
-    if workspace.addressable_name and saved[selector(workspace)] then enable(workspace) end
+    if workspace.addressable_name and profile.keys[selector(workspace)] then enable(workspace) end
 end
 
 local function restore()
@@ -859,23 +838,33 @@ hl.on("config.reloaded", restore_soon)
 hl.on("workspace.created", restore_soon)
 hl.on("monitor.layout_changed", restore_soon)
 
+function Shelf.profile(...)
+    if select("#", ...) == 0 then return profile.name end
+    local target = ...
+    if target == profile.name then return true end
+    if not profile.switch(target) then return false end
+    for key, entry in pairs(enabled) do
+        if not profile.keys[key] then disable(key, entry) end
+    end
+    restore()
+    return true
+end
+
 function Shelf.toggle()
     local workspace = visible_workspace(hl.get_active_monitor())
     if not workspace or not workspace.addressable_name then return end
     local key = selector(workspace)
-    local previous = saved[key]
+    local previous = profile.keys[key]
     local entry = get_entry(workspace)
     if not previous and not entry then
         local layout = workspace.tiled_layout
         if not layout or layout == "unknown" or layout == layout_name then return end
     end
 
-    saved[key] = not previous and true or nil
-    if not write_enabled() then
-        saved[key] = previous
+    if not profile.toggle(key) then
         error("unable to save enabled Shelf workspaces")
     end
-    if saved[key] then
+    if profile.keys[key] then
         enable(workspace)
     elseif entry then
         disable(key, entry)

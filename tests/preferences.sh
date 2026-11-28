@@ -54,5 +54,44 @@ listeners["workspace.created"]()
 assert(enabled == 2)
 shelf.toggle()
 assert(read_state() == "6e616d653a67616d696e67\n" and disabled == 2)
+assert(shelf.profile() == "default")
+for _, invalid in ipairs({ "", "bad/name", "a.b", "a b", "é", "bad\0name", string.rep("a", 33), false, 4, {} }) do
+    assert(shelf.profile(invalid) == false)
+end
+assert(shelf.profile(nil) == false)
+local function read(name)
+    local file = assert(io.open(directory .. name))
+    local data = file:read("a")
+    file:close()
+    return data
+end
+assert(shelf.profile("Work_1"))
+assert(read("active-profile") == "Work_1\n")
+assert(read("enabled-workspaces.Work_1") == read_state())
+shelf.toggle()
+assert(read("enabled-workspaces.Work_1") == "34\n6e616d653a67616d696e67\n")
+assert(read_state() == "6e616d653a67616d696e67\n")
+os.rename = function() return nil end
+assert(shelf.profile("Work_1"))
+assert(not shelf.profile("default"))
+assert(not shelf.profile("new"))
+assert(shelf.profile() == "Work_1")
+os.rename = rename
+local empty = assert(io.open(directory .. "enabled-workspaces.empty", "w"))
+empty:close()
+assert(shelf.profile("empty"))
+assert(read("enabled-workspaces.empty") == "")
+assert(shelf.profile("Work_1"))
+listeners["config.unload"]()
+package.loaded.hyprshelf = nil
+shelf = dofile("hyprshelf.lua")
+assert(shelf.profile() == "Work_1")
+assert(shelf.profile("default"))
+assert(shelf.profile("Work_1"))
+
+local profiles = dofile("shelf/profiles.lua")
+local fresh = profiles.open(directory .. "missing", function() return true end, function(key) return key end)
+assert(fresh.switch("first") and fresh.toggle("4"))
+assert(fresh.switch("default") and not next(fresh.keys))
 print("Shelf preferences tests passed")
 LUA

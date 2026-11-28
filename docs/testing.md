@@ -22,7 +22,7 @@ python tests/preview.py "$parent" --plugin "$plugin" --packaged --scale 1.6
 
 | Fixture in [tests](../tests/) | What it checks |
 | --- | --- |
-| `workspace_state.py` | Enablement across restarts and reloads, named and special workspaces, and hidden-workspace promotion without focus or pointer changes. Run in Lua-only and packaged modes. |
+| `workspace_state.py` | Profile switching, isolated toggles, late workspace creation, persistence across restarts and reloads, and hidden-workspace promotion without focus or pointer changes. Run in Lua-only and packaged modes at scales 1 and 1.6. |
 | `milestone-1.py` | A → B → C swaps, stable slots, focus and layout restoration |
 | `groups.py` | Join, split, restore, close and move. The optional plugin adds drag and resize coverage. |
 | `menu.py` | Four strip positions, label and card input, keyboard navigation, close actions, stale targets and persisted workspace preferences across a compositor restart. Use `--frames DIRECTORY --save-dialog` for captures and the GTK confirmation client. |
