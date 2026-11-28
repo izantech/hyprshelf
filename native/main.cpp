@@ -1893,14 +1893,16 @@ constexpr std::pair<const char*, PLUGIN_LUA_FN> luaBindings[]{
     {"strip", setStrip},
     {"work_area", [](lua_State* lua) {
         const char* key = luaL_optstring(lua, 1, nullptr);
-        auto workspace = key ? PHLWORKSPACE{} : visibleWorkspace(Desktop::focusState()->monitor());
-        for (const auto& ref : State::Workspace::state()->workspaces()) {
-            if (!key)
-                break;
-            if (const auto candidate = ref.lock(); candidate && workspaceKey(candidate) == std::string_view{key}) {
-                workspace = candidate;
-                break;
+        PHLWORKSPACE workspace;
+        if (key) {
+            for (const auto& ref : State::Workspace::state()->workspaces()) {
+                if (const auto candidate = ref.lock(); candidate && workspaceKey(candidate) == std::string_view{key}) {
+                    workspace = candidate;
+                    break;
+                }
             }
+        } else {
+            workspace = visibleWorkspace(Desktop::focusState()->monitor());
         }
         if (!workspace || !workspace->space())
             return 0;

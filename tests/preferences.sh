@@ -27,21 +27,21 @@ hl = {
 
 local directory = os.getenv("HOME") .. "/.local/state/hyprshelf/"
 local filename = directory .. "enabled-workspaces"
-local function read_state()
-    local file = assert(io.open(filename, "r"))
-    local data = file:read("*a")
+local function read(name)
+    local file = assert(io.open(directory .. name, "r"))
+    local data = file:read("a")
     file:close()
     return data
 end
 
 local shelf = dofile("hyprshelf.lua")
 shelf.toggle()
-assert(read_state() == "34\n" and enabled == 1)
+assert(read("enabled-workspaces") == "34\n" and enabled == 1)
 local rename = os.rename
 os.rename = function() return nil end
 assert(not pcall(shelf.toggle))
 os.rename = rename
-assert(read_state() == "34\n" and disabled == 0)
+assert(read("enabled-workspaces") == "34\n" and disabled == 0)
 
 local file = assert(io.open(filename, "a"))
 file:write("bad data\n6e616d653a67616d696e67\n")
@@ -53,24 +53,18 @@ assert(enabled == 2)
 listeners["workspace.created"]()
 assert(enabled == 2)
 shelf.toggle()
-assert(read_state() == "6e616d653a67616d696e67\n" and disabled == 2)
+assert(read("enabled-workspaces") == "6e616d653a67616d696e67\n" and disabled == 2)
 assert(shelf.profile() == "default")
 for _, invalid in ipairs({ "", "bad/name", "a.b", "a b", "é", "bad\0name", string.rep("a", 33), false, 4, {} }) do
     assert(shelf.profile(invalid) == false)
 end
 assert(shelf.profile(nil) == false)
-local function read(name)
-    local file = assert(io.open(directory .. name))
-    local data = file:read("a")
-    file:close()
-    return data
-end
 assert(shelf.profile("Work_1"))
 assert(read("active-profile") == "Work_1\n")
-assert(read("enabled-workspaces.Work_1") == read_state())
+assert(read("enabled-workspaces.Work_1") == read("enabled-workspaces"))
 shelf.toggle()
 assert(read("enabled-workspaces.Work_1") == "34\n6e616d653a67616d696e67\n")
-assert(read_state() == "6e616d653a67616d696e67\n")
+assert(read("enabled-workspaces") == "6e616d653a67616d696e67\n")
 os.rename = function() return nil end
 assert(shelf.profile("Work_1"))
 assert(not shelf.profile("default"))

@@ -41,6 +41,13 @@ class StateSession(HyprlandSession):
     def special(self):
         self.evaluate('hl.dispatch(hl.dsp.workspace.toggle_special("scratch"))')
 
+    def view(self):
+        monitors = [
+            (monitor["name"], monitor["activeWorkspace"], monitor["specialWorkspace"])
+            for monitor in self.query("monitors")
+        ]
+        return self.focus(), self.query("cursorpos"), monitors
+
     def show(self, address):
         return self.ctl("repl", f"return {self.shelf}.show({json.dumps(address)})")
 
@@ -58,12 +65,7 @@ def test_hidden(session):
     session.clear_maximized_windows()
     before = session.positions()
 
-    def view():
-        return (session.focus(), session.query("cursorpos"), [
-            (m["name"], m["activeWorkspace"], m["specialWorkspace"]) for m in session.query("monitors")
-        ])
-
-    current_view = view()
+    current_view = session.view()
     address = session.clients()[card]["address"]
     assert session.show(f"address:{address}") == "true"
     session.wait_for("hidden stage switched", lambda: session.card_titles() == {stage})
@@ -74,7 +76,7 @@ def test_hidden(session):
     assert session.show("invalid") == "false"
     assert session.show("0x1") == "false"
     assert session.show(session.clients()["Anchor"]["address"]) == "false"
-    assert view() == current_view
+    assert session.view() == current_view
 
 
 def test_profiles(options, home):
@@ -104,27 +106,26 @@ def test_profiles(options, home):
         session.open_terminal("Anchor")
         session.clear_maximized_windows()
 
-        def snapshot():
-            return (
-                session.focus(), session.query("cursorpos"),
-                [(m["name"], m["activeWorkspace"], m["specialWorkspace"]) for m in session.query("monitors")],
-                session.card_titles(), session.positions(),
-            )
-
-        before = snapshot()
+        before = session.view()
+        cards = session.card_titles()
+        positions = session.positions()
         for name, layout in (("A", SHELF), ("B", "dwindle")):
             assert profile(name) == "true"
             assert session.layout("1") == layout
-            assert snapshot() == before
+            assert session.view() == before
+            assert session.card_titles() == cards
+            assert session.positions() == positions
             assert profile(name) == "true"
             assert profile("../invalid") == "false"
             assert profile(None) == "false"
-            assert snapshot() == before
+            assert session.view() == before
+            assert session.card_titles() == cards
+            assert session.positions() == positions
         card, = session.card_titles()
         assert profile("A") == "true"
         assert session.show(session.clients()[card]["address"]) == "true"
-        after = snapshot()
-        assert after[:3] == before[:3], (before[:3], after[:3])
+        after = session.view()
+        assert after == before, (before, after)
         assert profile("B") == "true"
         assert session.layout("5") is None
         session.switch("5")

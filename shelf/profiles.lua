@@ -50,8 +50,13 @@ function Profiles.open(directory, write, hex)
         if target == profile.name then return true end
         local stored, ok = read(directory, filename(target))
         if not ok then return false end
-        local keys = (stored or target == "default") and decode(stored) or profile.keys
-        if not stored and target ~= "default" and (not readable or not save(target, keys)) then return false end
+        local keys
+        if stored or target == "default" then
+            keys = decode(stored)
+        else
+            keys = profile.keys
+            if not readable or not save(target, keys) then return false end
+        end
         if not write("active-profile", target .. "\n") then return false end
         profile.name, profile.keys, readable = target, keys, true
         return true

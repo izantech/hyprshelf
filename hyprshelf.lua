@@ -43,6 +43,8 @@ local function state_directory()
     return base .. "/hyprshelf"
 end
 
+local directory = state_directory()
+
 local function hex(key)
     return (key:gsub(".", function(byte) return ("%02x"):format(byte:byte()) end))
 end
@@ -50,11 +52,10 @@ end
 local edges = { left = true, right = true, top = true, bottom = true }
 
 local function saved_edge(key)
-    local base = state_directory()
-    if not base then return "left" end
+    if not directory then return "left" end
     local encoded = hex(key)
     encoded = encoded:gsub(string.rep(".", 120), "%0/")
-    local file = io.open(base .. "/" .. encoded .. ".edge", "r")
+    local file = io.open(directory .. "/" .. encoded .. ".edge", "r")
     if not file then return "left" end
     local edge = file:read(7)
     file:close()
@@ -753,16 +754,18 @@ function Shelf.show(address)
     return true
 end
 
+local function normal_layout(workspace)
+    local layout = workspace.tiled_layout
+    if layout and layout ~= "unknown" and layout ~= layout_name then return layout end
+end
+
 local function enable(workspace)
-    if not workspace or not workspace.addressable_name then return false end
     local key = selector(workspace)
     local entry = enabled[key]
-    if entry and entry.workspace == workspace then return true end
+    if entry and entry.workspace == workspace then return end
 
-    local previous_layout = workspace.tiled_layout
-    if not previous_layout or previous_layout == "unknown" or previous_layout == layout_name then
-        return false
-    end
+    local previous_layout = normal_layout(workspace)
+    if not previous_layout then return end
     if entry then disable(key, entry) end
     local active = hl.get_active_window()
     entry = {
@@ -786,10 +789,8 @@ local function enable(workspace)
     end
     local plugin = renderer()
     if not entry.state.stage and plugin and plugin.work_area then empty_strip(entry, plugin.work_area(key)) end
-    return true
 end
 
-local directory = state_directory()
 local function shell_quote(value)
     return "'" .. value:gsub("'", "'\\''") .. "'"
 end
@@ -816,12 +817,11 @@ end
 
 local profile = profiles.open(directory, write_state, hex)
 
-local function restore_workspace(workspace)
-    if workspace.addressable_name and profile.keys[selector(workspace)] then enable(workspace) end
-end
-
 local function restore()
-    for _, workspace in ipairs(hl.get_workspaces()) do restore_workspace(workspace) end
+    if not next(profile.keys) then return end
+    for _, workspace in ipairs(hl.get_workspaces()) do
+        if workspace.addressable_name and profile.keys[selector(workspace)] then enable(workspace) end
+    end
 end
 
 local restore_pending
@@ -856,10 +856,7 @@ function Shelf.toggle()
     local key = selector(workspace)
     local previous = profile.keys[key]
     local entry = get_entry(workspace)
-    if not previous and not entry then
-        local layout = workspace.tiled_layout
-        if not layout or layout == "unknown" or layout == layout_name then return end
-    end
+    if not previous and not entry and not normal_layout(workspace) then return end
 
     if not profile.toggle(key) then
         error("unable to save enabled Shelf workspaces")
