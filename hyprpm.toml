@@ -1,6 +1,9 @@
 [repository]
 name = "hyprshelf"
 authors = ["izantech"]
+commit_pins = [
+    ["11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947", "8522dd332d90ce9e5aca55fc2c239191617d4a53"],
+]
 
 [hyprshelf]
 description = "Per-workspace stage and shelf with live Wayland previews"
