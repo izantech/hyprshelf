@@ -1,5 +1,8 @@
 # HyprShelf
 
+> [!WARNING]
+> This project was vibecoded. Use at your own risk.
+
 HyprShelf gives a Hyprland workspace a stage for the windows you are using and a shelf of smaller cards along one edge. Click a card to bring its windows on stage together. The windows you were using take its place, so the other cards stay where you left them.
 
 Turn Shelf on independently in each workspace. The strip stays reserved while Shelf is on, even with a single window. Toggle it off to return to the previous layout. Hyprland rebuilds that layout's tile tree.
