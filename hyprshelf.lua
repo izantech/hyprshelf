@@ -108,8 +108,8 @@ local function predicted_content(plugin, window, box)
     end
 end
 
-local function fitted_card_box(box, width, height, full_width, full_height)
-    local scale = math.min(width / full_width, height / full_height)
+local function fitted_card_box(box, width, height, full_width, full_height, scale)
+    scale = scale or math.min(width / full_width, height / full_height)
     if scale <= 0 then return box end
     local dx = math.max(0, width - full_width * scale)
     local dy = math.max(0, height - full_height * scale)
@@ -119,20 +119,20 @@ local function fitted_card_box(box, width, height, full_width, full_height)
     return box
 end
 
-local function predicted_card_box(plugin, window, box, width, height, known_live)
+local function predicted_card_box(plugin, window, box, width, height, known_live, scale)
     local content, live = predicted_content(plugin, window, box)
     if content and width and (known_live or live) then
-        return fitted_card_box(box, content.w, content.h, width, height), content
+        return fitted_card_box(box, content.w, content.h, width, height, scale), content
     end
     return box, content
 end
 
-local function place_card(target, window, box, full_width, full_height, plugin)
+local function place_card(target, window, box, full_width, full_height, plugin, scale)
     if not plugin or not plugin.set(window.address, full_width, full_height) then
         target:place(box)
         return
     end
-    local fitted, content = predicted_card_box(plugin, window, box, full_width, full_height, true)
+    local fitted, content = predicted_card_box(plugin, window, box, full_width, full_height, true, scale)
     target:place(fitted)
     if content then return end
 
@@ -172,6 +172,28 @@ local function card_viewport(entry, plugin, window, card, id, restored, area, ac
         inset_w, inset_h = reference.inset_w, reference.inset_h
     end
     return math.max(1, restored.w - inset_w), math.max(1, restored.h - inset_h)
+end
+
+-- Grouped members share one scale so their previews stay aligned inside the card.
+local function card_fit(entry, plugin, windows, card, boxes, stage, area, active_id)
+    local restored, viewports = model.placements(card, stage), {}
+    for _, id in ipairs(card.members) do
+        local window = windows[id]
+        if window then
+            local w, h = card_viewport(entry, plugin, window, card, id, restored[id], area, active_id)
+            viewports[id] = { w = w, h = h }
+        end
+    end
+    if #card.members < 2 then return viewports end
+    local scale
+    for _, id in ipairs(card.members) do
+        local viewport, window = viewports[id], windows[id]
+        local content = viewport and predicted_content(plugin, window, boxes[id])
+        if not content then return viewports end
+        local member = math.min(content.w / viewport.w, content.h / viewport.h)
+        scale = scale and math.min(scale, member) or member
+    end
+    return viewports, scale
 end
 
 local function publish_cards(entry, plugin, state, slots, strip, projected)
@@ -291,14 +313,15 @@ local layout = {
         end
         for slot, card in ipairs(entry.state.cards) do
             local boxes = card_boxes(card, cards[slot], stage, plugin)
-            local restored = plugin and model.placements(card, stage)
+            local viewports, scale = {}, nil
+            if native then
+                viewports, scale = card_fit(entry, plugin, windows, card, boxes, stage, area, entry.state.stage.focus)
+            end
             for _, id in ipairs(card.members) do
-                local w, h
-                if native then
-                    w, h = card_viewport(entry, plugin, windows[id], card, id, restored[id], area, entry.state.stage.focus)
-                end
+                local viewport = viewports[id]
+                local w, h = viewport and viewport.w, viewport and viewport.h
                 if not reuse_placement(entry, id, boxes[id], w, h, nil, native) then
-                    place_card(targets[id], windows[id], boxes[id], w, h, plugin)
+                    place_card(targets[id], windows[id], boxes[id], w, h, plugin, scale)
                     entry.placements[id] = { box = boxes[id], width = w, height = h, native = native }
                 end
                 next_cards[id] = windows[id]
@@ -560,12 +583,12 @@ local function current_content(window)
     end
 end
 
-local function project_window(preview, entry, plugin, id, box, focused, width, height)
+local function project_window(preview, entry, plugin, id, box, focused, width, height, scale)
     local window, previous = entry.windows[id], entry.placements[id]
     if not window or not previous then return end
     local current = current_content(window)
     if not current then return end
-    local fitted, content = predicted_card_box(plugin, window, box, width, height)
+    local fitted, content = predicted_card_box(plugin, window, box, width, height, false, scale)
     if fitted ~= box then
         content = predicted_content(plugin, window, fitted) or content
     end
@@ -626,12 +649,12 @@ function Shelf.pointer_motion(address, x, y, _, button)
         project_window(preview, entry, plugin, member, box, member == focus)
     end
     for slot, card in ipairs(projected.cards) do
-        local restored = model.placements(card, stage)
-        for member, box in pairs(card_boxes(card, cards[slot], stage, plugin)) do
-            local window = entry.windows[member]
-            if window then
-                local width, height = card_viewport(entry, plugin, window, card, member, restored[member], entry.area, focus)
-                project_window(preview, entry, plugin, member, box, false, width, height)
+        local boxes = card_boxes(card, cards[slot], stage, plugin)
+        local viewports, scale = card_fit(entry, plugin, entry.windows, card, boxes, stage, entry.area, focus)
+        for member, box in pairs(boxes) do
+            local viewport = viewports[member]
+            if viewport then
+                project_window(preview, entry, plugin, member, box, false, viewport.w, viewport.h, scale)
             end
         end
     end
