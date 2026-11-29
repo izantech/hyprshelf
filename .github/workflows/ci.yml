@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  LUA_VERSION: 5.5.1
+  LUA_SHA256: 1c4b4068d67061f2a2231ad2b5422e77acea1487ea9890f6320af614f4373dce
+  HYPRLAND_VERSION: 0.57.2
+  HYPRLAND_COMMIT: 11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947
+
+jobs:
+  lua:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build Lua
+        run: |
+          set -eu
+          curl -fsSLO "https://www.lua.org/ftp/lua-${LUA_VERSION}.tar.gz"
+          echo "${LUA_SHA256}  lua-${LUA_VERSION}.tar.gz" | sha256sum -c -
+          tar -xzf "lua-${LUA_VERSION}.tar.gz"
+          make -C "lua-${LUA_VERSION}" linux
+          make -C "lua-${LUA_VERSION}" install INSTALL_TOP="$RUNNER_TEMP/lua"
+          echo "$RUNNER_TEMP/lua/bin" >> "$GITHUB_PATH"
+
+      - name: Show Lua version
+        run: lua -v
+
+      - name: Model tests
+        run: lua tests/model.lua
+
+      - name: Preference tests
+        run: sh tests/preferences.sh
+
+  plugin:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - name: Install dependencies
+        run: |
+          pacman -Syu --noconfirm --needed \
+            base-devel git hyprland lua libeis gtk3 glib2
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check Hyprland version
+        id: pin
+        run: |
+          set -eu
+          version=$(pkg-config --modversion hyprland)
+          commit=$(sed -n 's/^#define GIT_COMMIT_HASH *"\(.*\)"/\1/p' /usr/include/hyprland/src/version.h)
+          echo "Arch Hyprland: ${version} (${commit})"
+          if [ "$version" = "$HYPRLAND_VERSION" ] && [ "$commit" = "$HYPRLAND_COMMIT" ]; then
+            echo "match=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "match=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Arch Hyprland ${version} (${commit}) differs from the pinned ${HYPRLAND_VERSION} (${HYPRLAND_COMMIT}); plugin build skipped."
+          fi
+
+      - name: Build plugin
+        if: steps.pin.outputs.match == 'true'
+        run: |
+          gcc --version | head -n 1
+          pkg-config --modversion lua5.5 libeis-1.0 gio-unix-2.0 gtk+-3.0
+          make -C native
+          test -s native/hyprshelf.so
