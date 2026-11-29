@@ -14,6 +14,7 @@ namespace Event {
 
 namespace ShelfLabels {
     int set(lua_State* lua);
+    void warm();
     void clear();
     void clearProjection();
     void invalidate(const PHLWINDOW& window);

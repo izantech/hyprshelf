@@ -1522,14 +1522,16 @@ std::optional<CBox> readBoxTable(lua_State* lua, int index) {
 }
 
 int setStrip(lua_State* lua) {
-    const std::string key = luaL_checkstring(lua, 1);
-    if (lua_isnoneornil(lua, 2)) {
+    const char* keyText = luaL_checkstring(lua, 1);
+    const char* edgeText = luaL_optstring(lua, 2, nullptr);
+    const std::string key = keyText;
+    if (!edgeText) {
         strips.erase(key);
         validateMenu();
         return 0;
     }
 
-    const std::string edge = luaL_checkstring(lua, 2);
+    const std::string edge = edgeText;
     const auto bounds = readBoxTable(lua, 3);
     if (!bounds || !lua_istable(lua, 4))
         return 0;
@@ -1856,6 +1858,7 @@ void scheduleInitialization() {
         return;
     initializePending = g_pEventLoopManager->doLaterLock([] {
         initializePending.reset();
+        ShelfLabels::warm();
         const auto manager = Config::Lua::mgr();
         if (!manager)
             return;

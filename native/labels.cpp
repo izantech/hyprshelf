@@ -23,6 +23,7 @@
 #include <cmath>
 #include <filesystem>
 #include <format>
+#include <list>
 #include <optional>
 #include <unordered_map>
 #include <utility>
@@ -46,7 +47,39 @@ std::unordered_map<std::string, std::vector<Label>> labels;
 std::optional<std::pair<std::string, std::vector<Label>>> projection;
 std::unordered_map<std::string, DesktopEntry> desktopIDs;
 std::unordered_map<std::string, DesktopEntry> startupClasses;
-std::unordered_map<std::string, SP<Render::ITexture>> textTextures, iconTextures;
+
+class TextureCache {
+  public:
+    SP<Render::ITexture>* find(const std::string& key) {
+        const auto match = index.find(key);
+        if (match == index.end())
+            return nullptr;
+        order.splice(order.begin(), order, match->second);
+        return &match->second->second;
+    }
+
+    SP<Render::ITexture>& insert(const std::string& key, SP<Render::ITexture> texture) {
+        if (index.size() >= capacity) {
+            index.erase(order.back().first);
+            order.pop_back();
+        }
+        order.emplace_front(key, std::move(texture));
+        index.emplace(key, order.begin());
+        return order.front().second;
+    }
+
+    void clear() {
+        index.clear();
+        order.clear();
+    }
+
+  private:
+    static constexpr size_t capacity = 256;
+    std::list<std::pair<std::string, SP<Render::ITexture>>> order;
+    std::unordered_map<std::string, decltype(order)::iterator> index;
+};
+
+TextureCache textTextures, iconTextures;
 GtkIconTheme* iconTheme = nullptr;
 bool desktopEntriesLoaded = false;
 
@@ -151,8 +184,8 @@ std::string configuredIconTheme() {
 
 SP<Render::ITexture> iconTexture(const DesktopEntry& application, int size) {
     const auto key = std::format("{}:{}", size, application.icon);
-    if (const auto cached = iconTextures.find(key); cached != iconTextures.end())
-        return cached->second;
+    if (const auto cached = iconTextures.find(key))
+        return *cached;
 
     if (!iconTheme) {
         iconTheme = gtk_icon_theme_new();
@@ -185,10 +218,7 @@ SP<Render::ITexture> iconTexture(const DesktopEntry& application, int size) {
         }
         g_object_unref(info);
     }
-    if (iconTextures.size() >= 256)
-        iconTextures.clear();
-    iconTextures.emplace(key, texture);
-    return texture;
+    return iconTextures.insert(key, texture);
 }
 
 Render::CRenderPass& renderPass(const Event::SRenderStageEvent& event) {
@@ -402,9 +432,10 @@ void renderLabel(const Event::SRenderStageEvent& event, const Label& label, cons
 
 namespace ShelfLabels {
 int set(lua_State* lua) {
-    const std::string key = luaL_checkstring(lua, 1);
+    const char* keyText = luaL_checkstring(lua, 1);
     if (!lua_isnoneornil(lua, 2))
         luaL_checktype(lua, 2, LUA_TTABLE);
+    const std::string key = keyText;
     auto strips = readLabels(lua);
     if (lua_toboolean(lua, 3)) {
         if (projection && projection->first == key && projection->second == strips)
@@ -430,6 +461,10 @@ int set(lua_State* lua) {
         labels.emplace(key, std::move(strips));
     }
     return 0;
+}
+
+void warm() {
+    loadDesktopEntries();
 }
 
 void clearProjection() {
@@ -491,9 +526,7 @@ void drawText(const Event::SRenderStageEvent& event, const CBox& pixelBox, const
     const auto value = plainText(text);
     const auto key = std::format("{}:{}:{}:{}:{}:{}:{}", size, width, color.getAsHex(), weight, centered, family, value);
     auto texture = textTextures.find(key);
-    if (texture == textTextures.end()) {
-        if (textTextures.size() >= 256)
-            textTextures.clear();
+    if (!texture) {
         Hyprgraphics::CTextResource::STextResourceData data;
         data.text = value;
         data.font = family;
@@ -504,9 +537,9 @@ void drawText(const Event::SRenderStageEvent& event, const CBox& pixelBox, const
         data.ellipsize = true;
         data.wrap = false;
         data.weight = weight;
-        texture = textTextures.emplace(key, g_pHyprRenderer->renderText(std::move(data))).first;
+        texture = &textTextures.insert(key, g_pHyprRenderer->renderText(std::move(data)));
     }
-    drawTexture(event, texture->second, pixelBox, centered, color.a);
+    drawTexture(event, *texture, pixelBox, centered, color.a);
 }
 
 void render(const Event::SRenderStageEvent& event) {
