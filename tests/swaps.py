@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import argparse
+from pathlib import Path
 
 from hyprland_session import HyprlandSession, add_session_options, parse_options, stop
 
@@ -15,6 +16,9 @@ def bounds(windows):
 
 
 def test(session):
+    if session.options.plugin:
+        result = session.ctl("plugin", "load", str(session.options.plugin.resolve()))
+        assert result == "ok", result
     for title in ("A", "B", "C"):
         session.open_terminal(title)
     session.clear_maximized_windows()
@@ -69,8 +73,9 @@ def test(session):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Run the milestone 1 acceptance test in nested Hyprland.")
+    parser = argparse.ArgumentParser(description="Run the A-B-C swap acceptance test in nested Hyprland.")
     add_session_options(parser)
+    parser.add_argument("--plugin", type=Path, help="Path to the native HyprShelf plugin")
     with HyprlandSession(parse_options(parser)) as session:
         test(session)
     print("PASS")
