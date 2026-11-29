@@ -4,8 +4,6 @@
 
 HyprShelf targets **Hyprland 0.57.2**, revision `11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947`. Install the HyprPM build dependencies, GCC 15 or newer, make, pkg-config, the development files for Lua 5.5, libeis, GTK 3 and GIO (including gio-unix). HyprPM prepares matching Hyprland headers and may prompt for administrator authentication when installing headers or updating its cache. [HyprPM documentation](https://wiki.hypr.land/Hyprland-Plugins/Using-Plugins/)
 
-Git needs read access to the repository while it is private. Configure your Git credentials before running `hyprpm add`.
-
 ```sh
 hyprpm update
 hyprpm add https://github.com/izantech/hyprshelf
@@ -33,6 +31,10 @@ end)
 ```
 
 Run `hyprpm update` to refresh managed plugins, then log out and back in to load the new HyprShelf binary. The packaged library contains GNU-unique symbols, which can keep the old binary mapped after an unload. Reloading the configuration or unloading and loading the same plugin path can leave the old code running. Shelf restores the active profile once its layout loads.
+
+### Hyprland version mismatch
+
+The plugin loads only on Hyprland revision `11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947` (0.57.2). A distribution build or patched 0.57.2 with a different git hash or plugin ABI hash refuses to load it, and the error appears only in the Hyprland log. Check the revision with `hyprctl version`. If it differs, use the [Lua layout directly](#use-the-lua-layout-directly).
 
 ## Build from a checkout
 
@@ -77,15 +79,12 @@ The action returns `true` when it promotes a card and `false` when nothing chang
 It leaves the active window, visible workspaces and pointer in place. In Lua-only mode,
 call `package.loaded.hyprshelf.show` instead.
 
-For example, select the GitFourchette window for a profile on workspace 4.
+For example, select a Kitty window on workspace 4.
 
 ```sh
-profile=work
-address=$(hyprctl clients -j | jq -er --arg profile "$profile" '
+address=$(hyprctl clients -j | jq -er '
   first(.[] | select(
-    .mapped and .class == "org.gitfourchette.gitfourchette" and .workspace.id == 4
-    and ((.title | startswith($profile + " · ")) or
-         (.title | startswith($profile + " — ")))
+    .mapped and .class == "kitty" and .workspace.id == 4
     and (.address | test("^0x[0-9a-fA-F]+$"))
   ) | .address)
 ') && hyprctl repl "return hl.plugin.hyprshelf.show(\"$address\")"

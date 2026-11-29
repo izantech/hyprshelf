@@ -3,13 +3,19 @@
 > [!WARNING]
 > This project was vibecoded. Use at your own risk.
 
-HyprShelf gives a Hyprland workspace a stage for the windows you are using and a shelf of smaller cards along one edge. Click a card to bring its windows on stage together. The windows you were using take its place, so the other cards stay where you left them.
+![HyprShelf promoting cards, joining a group and dragging a card along the strip](docs/media/hyprshelf.gif)
+
+HyprShelf is based on [Omarchy Stage](https://github.com/olivoil/omarchy-stage). It gives a Hyprland workspace a stage for the windows you are using and a shelf of smaller cards along one edge. Click a card to bring its windows on stage together. The windows you were using take its place, so the other cards stay where you left them.
 
 Turn Shelf on independently in each workspace. The strip stays reserved while Shelf is on, even with a single window. Toggle it off to return to the previous layout. Hyprland rebuilds that layout's tile tree.
 
-## Install with HyprPM
+## Supported versions
 
-HyprShelf supports Hyprland **0.57.2** at revision `11cbc6c`.
+| HyprShelf | Hyprland |
+| --- | --- |
+| v0.1.0 | 0.57.2 (`11cbc6c`) |
+
+## Install with HyprPM
 
 ```sh
 hyprpm update
