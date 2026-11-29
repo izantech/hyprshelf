@@ -1,0 +1,52 @@
+name: Bug report
+description: Report a problem with HyprShelf
+body:
+  - type: textarea
+    id: hyprland-version
+    attributes:
+      label: Hyprland version
+      description: Paste the output of `hyprctl version`.
+      render: text
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Mode
+      options:
+        - Plugin via HyprPM
+        - Plugin from a checkout
+        - Lua-only layout
+    validations:
+      required: true
+  - type: input
+    id: scale
+    attributes:
+      label: Monitor scale
+      description: Scale of each monitor, for example 1 or 1.6.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Hyprland log
+      description: Relevant excerpt from the Hyprland log.
+      render: text
