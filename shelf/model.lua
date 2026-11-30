@@ -76,15 +76,23 @@ function model.new()
     return { stage = nil, cards = {} }
 end
 
-function model.reconcile(state, ids, focused_id)
+local function surviving_sets(state, ids)
     local present = {}
     for _, id in ipairs(ids) do
         present[id] = true
     end
-
-    local stage = state.stage
+    local stage = state.stage and retain_members(state.stage, present)
     local cards = {}
-    if stage == nil then
+    for _, card in ipairs(state.cards) do
+        local surviving = retain_members(card, present)
+        if surviving then cards[#cards + 1] = surviving end
+    end
+    return stage, cards, present
+end
+
+function model.reconcile(state, ids, focused_id)
+    local stage, cards, present = surviving_sets(state, ids)
+    if state.stage == nil then
         local id = ids[1]
         if focused_id ~= nil and present[focused_id] then
             id = focused_id
@@ -102,14 +110,6 @@ function model.reconcile(state, ids, focused_id)
         state.stage = stage
         state.cards = cards
         return
-    end
-
-    stage = retain_members(stage, present)
-    for _, card in ipairs(state.cards) do
-        local surviving_card = retain_members(card, present)
-        if surviving_card then
-            cards[#cards + 1] = surviving_card
-        end
     end
 
     for _, id in ipairs(ids) do
@@ -362,13 +362,48 @@ local function horizontal_strip(edge)
     return edge == "top" or edge == "bottom"
 end
 
+function model.strip_thickness(area, edge, size)
+    local length = horizontal_strip(edge) and area.h or area.w
+    if not size then return math.min(length / 5, 240) end
+    return math.min(length * 0.45, math.max(64, size))
+end
+
+local function split_area(area, edge, thickness)
+    local stage = { x = area.x, y = area.y, w = area.w, h = area.h }
+    local strip = { x = area.x, y = area.y, w = area.w, h = area.h }
+    if horizontal_strip(edge) then
+        stage.h = area.h - thickness
+        strip.h = thickness
+        if edge == "bottom" then
+            strip.y = area.y + stage.h
+        else
+            stage.y = area.y + thickness
+        end
+    else
+        stage.w = area.w - thickness
+        strip.w = thickness
+        if edge == "right" then
+            strip.x = area.x + stage.w
+        else
+            stage.x = area.x + thickness
+        end
+    end
+    return stage, strip
+end
+
+function model.collapsed_handle(area, edge)
+    local length = horizontal_strip(edge) and area.h or area.w
+    local _, handle = split_area(area, edge, math.min(6, length))
+    return handle
+end
+
 function model.drop_target(state, id, x, y, area, stage_area, slots, edge, strip_options)
     if x < area.x or y < area.y or x >= area.x + area.w or y >= area.y + area.h then
         return
     end
     local card = card_index(state, id)
     if strip_options and strip_options.collapse and #state.cards == 0 and state.stage and #state.stage.members > 1 then
-        stage_area = model.geometry(area, 1, edge, nil, strip_options)
+        stage_area = split_area(area, edge, model.strip_thickness(area, edge, strip_options.size))
     end
     if x >= stage_area.x and x < stage_area.x + stage_area.w
         and y >= stage_area.y and y < stage_area.y + stage_area.h then
@@ -443,16 +478,7 @@ function model.undo(state, ids)
     if not previous then return false end
     state.previous = nil
 
-    local present = {}
-    for _, id in ipairs(ids) do
-        present[id] = true
-    end
-    local stage = previous.stage and retain_members(previous.stage, present)
-    local cards = {}
-    for _, card in ipairs(previous.cards) do
-        local surviving = retain_members(card, present)
-        if surviving then cards[#cards + 1] = surviving end
-    end
+    local stage, cards, present = surviving_sets(previous, ids)
     stage = stage or table.remove(cards, 1)
     if not stage then return false end
     for _, id in ipairs(ids) do
@@ -498,37 +524,11 @@ function model.label_rows(state)
     return #state.cards > 0 and 2 or 0
 end
 
-function model.strip_thickness(area, edge, size)
-    local length = horizontal_strip(edge) and area.h or area.w
-    if not size then return math.min(length / 5, 240) end
-    local maximum = length * 0.45
-    return math.max(math.min(64, maximum), math.min(size, maximum))
-end
-
 function model.geometry(area, card_count, edge, label_rows, strip_options)
     local horizontal = horizontal_strip(edge)
     local thickness = model.strip_thickness(area, edge, strip_options and strip_options.size)
     if card_count == 0 and strip_options and strip_options.collapse then thickness = 0 end
-    local stage = { x = area.x, y = area.y, w = area.w, h = area.h }
-    local strip = { x = area.x, y = area.y, w = area.w, h = area.h }
-    if horizontal then
-        stage.h = area.h - thickness
-        strip.h = thickness
-        if edge == "bottom" then
-            strip.y = area.y + stage.h
-        else
-            stage.y = area.y + thickness
-        end
-    else
-        stage.w = area.w - thickness
-        strip.w = thickness
-        if edge == "right" then
-            strip.x = area.x + stage.w
-        else
-            stage.x = area.x + thickness
-        end
-    end
-
+    local stage, strip = split_area(area, edge, thickness)
     local cards = {}
     if card_count == 0 then
         return stage, cards, strip

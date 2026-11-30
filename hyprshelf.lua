@@ -239,17 +239,8 @@ local function publish_cards(entry, plugin, state, slots, strip, projected)
     end
     plugin.labels(entry.key, labels, projected)
     if strip then
-        local collapsed = #cards == 0 and entry.strip_options.collapse
-        if collapsed then
-            local hidden = { x = strip.x, y = strip.y, w = strip.w, h = strip.h }
-            if entry.edge == "left" or entry.edge == "right" then
-                hidden.w = math.min(6, entry.area.w)
-                if entry.edge == "right" then hidden.x = hidden.x - hidden.w end
-            else
-                hidden.h = math.min(6, entry.area.h)
-                if entry.edge == "bottom" then hidden.y = hidden.y - hidden.h end
-            end
-            strip = hidden
+        if #cards == 0 and entry.strip_options.collapse then
+            strip = model.collapsed_handle(entry.area, entry.edge)
         end
         plugin.strip(entry.key, entry.edge, strip, cards, entry.strip_options.collapse)
     end
@@ -258,8 +249,9 @@ end
 local function empty_strip(entry, area)
     if not area then return end
     entry.area = area
-    entry.stage_area, entry.slots, entry.strip = model.geometry(area, 0, entry.edge, nil, entry.strip_options)
-    publish_cards(entry, renderer(), entry.state, entry.slots, entry.strip)
+    local stage, slots, strip = model.geometry(area, 0, entry.edge, nil, entry.strip_options)
+    entry.stage_area, entry.slots = stage, slots
+    publish_cards(entry, renderer(), entry.state, slots, strip)
 end
 
 local function refresh_held_projection(entry)
@@ -380,7 +372,6 @@ local layout = {
         end
         entry.area, entry.stage_area, entry.slots = area, stage, cards
         entry.stage_window, entry.windows, entry.cards, entry.window_count = stage_window, windows, next_cards, #ids
-        entry.strip = strip
         publish_cards(entry, plugin, entry.state, cards, strip)
         refresh_held_projection(entry)
     end,

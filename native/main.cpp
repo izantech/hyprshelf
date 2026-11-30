@@ -643,14 +643,13 @@ void layoutMenu(ShelfMenu::Menu& menu, ShelfMenu::Page page, bool selectFirst) {
     damage(panel.box);
 }
 
-void callMenuAction(const ShelfMenu::Menu& menu, const ShelfMenu::Row& row) {
+void callShelfCallback(const char* name, const auto& pushArguments) {
     const auto manager = Config::Lua::mgr();
     if (!manager)
         return;
     auto& caller = manager->caller();
     auto* lua = caller.state();
     const int base = lua_gettop(lua);
-    constexpr const char* name = "menu_action";
     luaL_getsubtable(lua, LUA_REGISTRYINDEX, LUA_LOADED_TABLE);
     lua_getfield(lua, -1, "hyprshelf");
     if (!lua_istable(lua, -1) || lua_getfield(lua, -1, name) != LUA_TFUNCTION) {
@@ -658,41 +657,38 @@ void callMenuAction(const ShelfMenu::Menu& menu, const ShelfMenu::Row& row) {
         return;
     }
 
-    lua_pushlstring(lua, menu.key.data(), menu.key.size());
-    lua_pushstring(lua, row.action);
-    lua_createtable(lua, menu.members.size(), 0);
-    for (size_t i = 0; i < menu.members.size(); ++i) {
-        const auto& id = menu.members[i].id;
-        lua_pushlstring(lua, id.data(), id.size());
-        lua_rawseti(lua, -2, i + 1);
-    }
-    if (row.edge)
-        lua_pushstring(lua, row.edge);
-    else if (row.member)
-        lua_pushlstring(lua, row.member->data(), row.member->size());
-    else
-        lua_pushnil(lua);
-    (void)caller.callPushed(4, Config::Lua::CLuaCaller::LUA_TIMEOUT_EVENT_CALLBACK_MS, name);
+    const int count = pushArguments(lua);
+    (void)caller.callPushed(count, Config::Lua::CLuaCaller::LUA_TIMEOUT_EVENT_CALLBACK_MS, name);
     lua_settop(lua, base);
 }
 
+void callMenuAction(const ShelfMenu::Menu& menu, const ShelfMenu::Row& row) {
+    callShelfCallback("menu_action", [&](lua_State* lua) {
+        lua_pushlstring(lua, menu.key.data(), menu.key.size());
+        lua_pushstring(lua, row.action);
+        lua_createtable(lua, menu.members.size(), 0);
+        for (size_t i = 0; i < menu.members.size(); ++i) {
+            const auto& id = menu.members[i].id;
+            lua_pushlstring(lua, id.data(), id.size());
+            lua_rawseti(lua, -2, i + 1);
+        }
+        if (row.edge)
+            lua_pushstring(lua, row.edge);
+        else if (row.member)
+            lua_pushlstring(lua, row.member->data(), row.member->size());
+        else
+            lua_pushnil(lua);
+        return 4;
+    });
+}
+
 void callStripResize(const std::string& key, double size, const char* phase) {
-    const auto manager = Config::Lua::mgr();
-    if (!manager)
-        return;
-    auto& caller = manager->caller();
-    auto* lua = caller.state();
-    const int base = lua_gettop(lua);
-    constexpr const char* name = "resize_strip";
-    luaL_getsubtable(lua, LUA_REGISTRYINDEX, LUA_LOADED_TABLE);
-    lua_getfield(lua, -1, "hyprshelf");
-    if (lua_istable(lua, -1) && lua_getfield(lua, -1, name) == LUA_TFUNCTION) {
+    callShelfCallback("resize_strip", [&](lua_State* lua) {
         lua_pushlstring(lua, key.data(), key.size());
         lua_pushnumber(lua, size);
         lua_pushstring(lua, phase);
-        (void)caller.callPushed(3, Config::Lua::CLuaCaller::LUA_TIMEOUT_EVENT_CALLBACK_MS, name);
-    }
-    lua_settop(lua, base);
+        return 3;
+    });
 }
 
 void cancelStripResize() {
@@ -920,11 +916,23 @@ bool cardShortcutsHeld() {
     return (g_pInputManager->getModsFromAllKBs() & modifiers) == shortcut;
 }
 
-void damageCardShortcuts() {
-    for (const auto& [key, strip] : strips) {
-        if (!strip.cards.empty())
-            g_pHyprRenderer->damageBox(strip.box);
+void forEachShortcut(const ShelfMenu::Strip& strip, const auto& visit) {
+    for (size_t index = 0; index < std::min(shortcutCount, strip.cards.size()); ++index) {
+        const auto& card = strip.cards[index].box;
+        const auto side = std::min({24.0, card.w - 4, card.h - 4});
+        if (side >= 10)
+            visit(index, CBox{card.x + 2, card.y + 2, side, side});
     }
+}
+
+void damageCardShortcuts(const ShelfMenu::Strip& strip) {
+    forEachShortcut(strip, [](size_t, const CBox& box) { damage(box, 1); });
+}
+
+void damageFocusedShortcuts() {
+    const auto strip = strips.find(visibleStripKey(Desktop::focusState()->monitor()));
+    if (strip != strips.end())
+        damageCardShortcuts(strip->second);
 }
 
 void keyboardMod(CInputManager* input, SP<IKeyboard> keyboard) {
@@ -932,7 +940,22 @@ void keyboardMod(CInputManager* input, SP<IKeyboard> keyboard) {
     const bool wasHeld = cardShortcutsHeld();
     reinterpret_cast<Original>(keyboardModHook->m_original)(input, std::move(keyboard));
     if (wasHeld != cardShortcutsHeld())
-        damageCardShortcuts();
+        damageFocusedShortcuts();
+}
+
+CBox monitorPixels(const Event::SRenderStageEvent& event, const CBox& box) {
+    return box.copy().translate(-event.monitor->m_position).scale(event.monitor->m_scale).round();
+}
+
+CBox drawRoundedBox(const Event::SRenderStageEvent& event, const CBox& box, const CHyprColor& color, double radius) {
+    auto& context = event.context->get();
+    auto& pass = context.m_currentPass ? *context.m_currentPass : context.m_pass;
+    CRectPassElement::SRectData data;
+    data.box = monitorPixels(event, box);
+    data.color = color;
+    data.round = std::round(radius * event.monitor->m_scale);
+    pass.add(makeUnique<CRectPassElement>(data));
+    return data.box;
 }
 
 void drawCardShortcuts(const Event::SRenderStageEvent& event) {
@@ -945,23 +968,11 @@ void drawCardShortcuts(const Event::SRenderStageEvent& event) {
     if (strip == strips.end())
         return;
 
-    auto& context = event.context->get();
-    auto& pass = context.m_currentPass ? *context.m_currentPass : context.m_pass;
-    const auto scale = event.monitor->m_scale;
-    for (size_t index = 0; index < std::min(shortcutCount, strip->second.cards.size()); ++index) {
-        const auto& card = strip->second.cards[index].box;
-        const auto side = std::min({24.0, card.w - 4, card.h - 4});
-        if (side < 10)
-            continue;
-        const CBox box{card.x + 2, card.y + 2, side, side};
-        CRectPassElement::SRectData badge;
-        badge.box = box.copy().translate(-event.monitor->m_position).scale(scale).round();
-        badge.color = CHyprColor{0xff171c24};
-        badge.round = std::round(5 * scale);
-        pass.add(makeUnique<CRectPassElement>(badge));
-        ShelfLabels::drawText(event, badge.box, std::to_string(index + 1), CHyprColor{0xfff4f6fa},
-                              std::min(14.0, side * 0.68), true, true);
-    }
+    forEachShortcut(strip->second, [&](size_t index, const CBox& box) {
+        const auto pixels = drawRoundedBox(event, box, CHyprColor{0xff171c24}, 5);
+        ShelfLabels::drawText(event, pixels, std::to_string(index + 1), CHyprColor{0xfff4f6fa},
+                              std::min(14.0, box.w * 0.68), true, true);
+    });
 }
 
 void drawMenu(const Event::SRenderStageEvent& event) {
@@ -971,31 +982,19 @@ void drawMenu(const Event::SRenderStageEvent& event) {
     if (!shelfMenu)
         return;
 
-    auto& ctx = event.context->get();
-    auto& pass = ctx.m_currentPass ? *ctx.m_currentPass : ctx.m_pass;
-    const auto scale = event.monitor->m_scale;
-    const auto pixels = [&](const CBox& box) { return box.copy().translate(-event.monitor->m_position).scale(scale).round(); };
-    const auto draw = [&](const CBox& box, const CHyprColor& color, double radius) {
-        CRectPassElement::SRectData data;
-        data.box = pixels(box);
-        data.color = color;
-        data.round = std::round(radius * scale);
-        pass.add(makeUnique<CRectPassElement>(data));
-    };
-
     const auto drawPanel = [&](const ShelfMenu::Panel& panel) {
-        draw(panel.box, {0.23F, 0.27F, 0.34F, 1.F}, 10);
-        draw(panel.box.copy().expand(-1), {0.08F, 0.10F, 0.14F, 1.F}, 9);
+        drawRoundedBox(event, panel.box, {0.23F, 0.27F, 0.34F, 1.F}, 10);
+        drawRoundedBox(event, panel.box.copy().expand(-1), {0.08F, 0.10F, 0.14F, 1.F}, 9);
         for (size_t index = 0; index < panel.rows.size(); ++index) {
             const auto& row = panel.rows[index];
             const auto box = menuRowBox(panel, index);
             if (panel.selected == index)
-                draw(box, {0.24F, 0.35F, 0.49F, 1.F}, 6);
+                drawRoundedBox(event, box, {0.24F, 0.35F, 0.49F, 1.F}, 6);
             const CHyprColor color = row.destructive ? CHyprColor{1.F, 0.65F, 0.65F, 1.F} : CHyprColor{0.94F, 0.95F, 0.97F, 1.F};
             const bool arrow = row.submenu && *row.submenu != ShelfMenu::Page::main;
-            ShelfLabels::drawText(event, pixels({box.x + 10, box.y, box.w - (arrow ? 34 : 20), box.h}), row.label, color, 13);
+            ShelfLabels::drawText(event, monitorPixels(event, {box.x + 10, box.y, box.w - (arrow ? 34 : 20), box.h}), row.label, color, 13);
             if (arrow)
-                ShelfLabels::drawText(event, pixels({box.x + box.w - 23, box.y, 16, box.h}), "›", color, 15);
+                ShelfLabels::drawText(event, monitorPixels(event, {box.x + box.w - 23, box.y, 16, box.h}), "›", color, 15);
         }
     };
     drawPanel(shelfMenu->root);
@@ -1275,31 +1274,19 @@ void drawDragVisuals(const Event::SRenderStageEvent& event) {
 
 void callPointerHandler(const PointerReport& entry) {
     using Kind = PointerReport::Kind;
-    const auto manager = Config::Lua::mgr();
-    if (!manager)
-        return;
-    auto& caller = manager->caller();
-    auto* lua = caller.state();
-    const int base = lua_gettop(lua);
     const bool motion = entry.kind == Kind::motion;
-    const char* name = motion ? "pointer_motion" : "pointer_button";
-    luaL_getsubtable(lua, LUA_REGISTRYINDEX, LUA_LOADED_TABLE);
-    lua_getfield(lua, -1, "hyprshelf");
-    if (!lua_istable(lua, -1) || lua_getfield(lua, -1, name) != LUA_TFUNCTION) {
-        lua_settop(lua, base);
-        return;
-    }
-    lua_pushfstring(lua, "%p", reinterpret_cast<void*>(entry.address));
-    if (!motion)
-        lua_pushboolean(lua, entry.kind == Kind::press);
-    lua_pushnumber(lua, entry.position.x);
-    lua_pushnumber(lua, entry.position.y);
-    lua_pushinteger(lua, entry.modifiers);
-    if (!motion)
-        lua_pushboolean(lua, entry.moved);
-    lua_pushinteger(lua, entry.button);
-    (void)caller.callPushed(motion ? 5 : 7, Config::Lua::CLuaCaller::LUA_TIMEOUT_EVENT_CALLBACK_MS, name);
-    lua_settop(lua, base);
+    callShelfCallback(motion ? "pointer_motion" : "pointer_button", [&](lua_State* lua) {
+        lua_pushfstring(lua, "%p", reinterpret_cast<void*>(entry.address));
+        if (!motion)
+            lua_pushboolean(lua, entry.kind == Kind::press);
+        lua_pushnumber(lua, entry.position.x);
+        lua_pushnumber(lua, entry.position.y);
+        lua_pushinteger(lua, entry.modifiers);
+        if (!motion)
+            lua_pushboolean(lua, entry.moved);
+        lua_pushinteger(lua, entry.button);
+        return motion ? 5 : 7;
+    });
 }
 
 void dispatchPointerReport(const PointerReport& entry) {
@@ -1704,9 +1691,9 @@ int setStrip(lua_State* lua) {
     const char* edgeText = luaL_optstring(lua, 2, nullptr);
     const std::string key = keyText;
     const auto previous = strips.find(key);
-    const bool hintsHeld = cardShortcutsHeld();
+    const bool hintsHeld = cardShortcutsHeld() && key == visibleStripKey(Desktop::focusState()->monitor());
     if (hintsHeld && previous != strips.end())
-        g_pHyprRenderer->damageBox(previous->second.box);
+        damageCardShortcuts(previous->second);
     if (!edgeText) {
         if (stripResize && stripResize->key == key) cancelStripResize();
         strips.erase(key);
@@ -1752,8 +1739,8 @@ int setStrip(lua_State* lua) {
         if (previous == strips.end() || previous->second.edge != strip.edge)
             dismissMenu();
     }
-    if (hintsHeld && !strip.cards.empty())
-        g_pHyprRenderer->damageBox(strip.box);
+    if (hintsHeld)
+        damageCardShortcuts(strip);
     strips.insert_or_assign(key, std::move(strip));
     validateMenu();
     return 0;
@@ -2223,8 +2210,10 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE pluginHandle) {
         cancelStripResize();
     });
     menuMonitorFocused = Event::bus()->m_events.monitor.focused.listen([](PHLMONITOR monitor) {
-        if (cardShortcutsHeld())
-            damageCardShortcuts();
+        if (cardShortcutsHeld()) {
+            for (const auto& [key, strip] : strips)
+                damageCardShortcuts(strip);
+        }
         if (shelfMenu && shelfMenu->monitor.lock() != monitor)
             dismissMenu();
     });
@@ -2251,7 +2240,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE pluginHandle) {
     configReload = Event::bus()->m_events.config.preReload.listen([] {
         dismissMenu();
         if (cardShortcutsHeld())
-            damageCardShortcuts();
+            damageFocusedShortcuts();
         cancelStripResize();
         strips.clear();
         ShelfLabels::clear();
@@ -2290,7 +2279,7 @@ APICALL EXPORT void PLUGIN_EXIT() {
     menuWorkspaceMove.reset();
     dismissMenu();
     if (cardShortcutsHeld())
-        damageCardShortcuts();
+        damageFocusedShortcuts();
     cancelStripResize();
     setHoverCursor("");
     strips.clear();

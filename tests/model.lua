@@ -384,6 +384,10 @@ for _, edge in ipairs({ "left", "right", "top", "bottom" }) do
     assert(stage.x == resize_area.x and stage.y == resize_area.y)
     assert(stage.w == resize_area.w and stage.h == resize_area.h)
     assert(strip[size_field] == 0)
+    local handle = model.collapsed_handle(resize_area, edge)
+    local far_edge = edge == "bottom" or edge == "right"
+    assert(handle[size_field] == 6)
+    assert(handle[axis] == resize_area[axis] + (far_edge and resize_area[size_field] - 6 or 0))
 
     local permanent_stage, _, permanent_strip = model.geometry(resize_area, 0, edge, nil, { size = 180 })
     assert(permanent_strip[size_field] == 180)
