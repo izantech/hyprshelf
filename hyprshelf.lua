@@ -350,7 +350,7 @@ local layout = {
             for _, target in ipairs(ctx.targets) do
                 local entry = target.window and get_entry(target.window.workspace)
                 if entry then
-                    model.toggle_split(entry.state)
+                    model.record(entry.state, model.toggle_split)
                     break
                 end
             end
@@ -530,9 +530,9 @@ function Shelf.menu_action(key, action, ids, argument)
                 if card.members[index] ~= id or not is_eligible(window) or window.workspace ~= entry.workspace then return end
             end
             if action == "position" then return change_edge(entry, argument) end
-            if action == "show" then return refresh(entry, model.promote(entry.state, card.focus)) end
-            if action == "join" then return refresh(entry, model.join(entry.state, card.focus, entry.stage_area)) end
-            if action == "split" then return refresh(entry, model.split(entry.state, card.focus)) end
+            if action == "show" then return refresh(entry, model.record(entry.state, model.promote, card.focus)) end
+            if action == "join" then return refresh(entry, model.record(entry.state, model.join, card.focus, entry.stage_area)) end
+            if action == "split" then return refresh(entry, model.record(entry.state, model.split, card.focus)) end
             if action == "close" or action == "close_group" then
                 for _, id in ipairs(ids) do
                     if action == "close_group" or argument == id or (#ids == 1 and argument == nil) then
@@ -549,18 +549,31 @@ function Shelf.join()
     local entry = visible_entry(hl.get_monitor_at_cursor())
     local id = entry and card_at_pointer(entry)
     if id then
-        return refresh(entry, model.join(entry.state, id, entry.stage_area))
+        return refresh(entry, model.record(entry.state, model.join, id, entry.stage_area))
     end
 end
 
 function Shelf.split()
     local entry = visible_entry(hl.get_monitor_at_cursor())
-    return entry and refresh(entry, model.split(entry.state, card_at_pointer(entry)))
+    return entry and refresh(entry, model.record(entry.state, model.split, card_at_pointer(entry)))
 end
 
 function Shelf.shelve()
     local entry, window = visible_entry(hl.get_active_monitor()), hl.get_active_window()
-    return entry and window and refresh(entry, model.shelve(entry.state, window.stable_id))
+    return entry and window and refresh(entry, model.record(entry.state, model.shelve, window.stable_id))
+end
+
+function Shelf.undo()
+    local entry = visible_entry(hl.get_active_monitor())
+    if not entry or not entry.state.previous then return false end
+    local ids = {}
+    for id, window in pairs(entry.windows) do
+        if is_eligible(window) and window.workspace == entry.workspace then
+            ids[#ids + 1] = id
+        end
+    end
+    table.sort(ids)
+    return refresh(entry, model.undo(entry.state, ids))
 end
 
 local function intersects(first, second)
@@ -700,14 +713,14 @@ function Shelf.pointer_button(address, pressed, x, y, modifiers, moved, button)
     local state = entry.state
     local changed
     if button == 273 then
-        changed = moved and model.resize_stage(state, id, entry.stage_area, x - press.x, y - press.y,
+        changed = moved and model.record(state, model.resize_stage, id, entry.stage_area, x - press.x, y - press.y,
             press.edge_x, press.edge_y)
     elseif moved then
-        changed = model.drop(state, id, x, y, entry.area, entry.stage_area, entry.slots, entry.edge)
+        changed = model.record(state, model.drop, id, x, y, entry.area, entry.stage_area, entry.slots, entry.edge)
     elseif press.ctrl then
-        changed = model.join(state, id, entry.stage_area)
+        changed = model.record(state, model.join, id, entry.stage_area)
     elseif model.is_card(state, id) then
-        changed = model.promote(state, id)
+        changed = model.record(state, model.promote, id)
     end
     if not refresh(entry, changed) then hide_drop_preview(press) end
 end
@@ -749,7 +762,7 @@ hl.on("window.active", function(window, reason)
             or hl.get_active_window() ~= activated then
             return
         end
-        if model.promote(entry.state, window.stable_id) then
+        if model.record(entry.state, model.promote, window.stable_id) then
             hl.dispatch(hl.dsp.layout(refresh_message))
         end
     end, { timeout = 1, type = "oneshot" })
@@ -762,7 +775,7 @@ function Shelf.show(address)
     local window = hl.get_window("address:" .. address)
     local id = is_eligible(window)
     local entry = id and get_entry(window.workspace)
-    if not entry or window.workspace.tiled_layout ~= layout_name or not model.promote(entry.state, id) then
+    if not entry or window.workspace.tiled_layout ~= layout_name or not model.record(entry.state, model.promote, id) then
         return false
     end
 

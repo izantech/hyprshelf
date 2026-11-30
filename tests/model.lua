@@ -333,4 +333,40 @@ assert(crowded[1].label.rows == 1 and crowded[1].thumbnail.h > 0)
 _, crowded = model.geometry(crowded_area, 10, "right", 3)
 assert(crowded[1].label.h == 0 and crowded[1].thumbnail.h == crowded[1].h)
 
+local history = model.new()
+local ids = { "A", "B", "C", "D" }
+model.reconcile(history, ids, "A")
+assert(not model.undo(history, ids))
+assert(model.record(history, model.join, "B", group_area))
+assert(model.record(history, model.resize_stage, "A", group_area, 48, 0, 1, 0))
+local resized_width = history.stage.frames.A.w
+assert(model.record(history, model.toggle_split))
+assert(not model.record(history, model.promote, "A"))
+assert(model.undo(history, ids))
+assert(history.stage.frames.A.w == resized_width)
+expect_members(history.stage, "B", "A", "B")
+assert(not model.undo(history, ids))
+
+assert(model.record(history, model.promote, "C"))
+assert(model.record(history, model.split, "B"))
+assert(model.undo(history, ids))
+expect_members(history.cards[1], "B", "A", "B")
+assert(history.cards[1].frames.A.w == resized_width)
+
+assert(model.record(history, model.promote, "A"))
+local remaining = { "B", "D", "E" }
+model.reconcile(history, remaining, "E")
+assert(model.undo(history, remaining))
+expect_roles(history, "B", "D", "E")
+assert(not history.stage.frames)
+
+assert(model.record(history, model.reorder, "E", 1))
+assert(model.undo(history, remaining))
+expect_roles(history, "B", "D", "E")
+
+assert(model.record(history, model.promote, "D"))
+model.reconcile(history, { "F" }, "F")
+assert(not model.undo(history, { "F" }))
+expect_roles(history, "F")
+
 print("Shelf model tests passed")

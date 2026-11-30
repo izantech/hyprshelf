@@ -1878,6 +1878,7 @@ constexpr std::pair<const char*, PLUGIN_LUA_FN> luaBindings[]{
     {"join", [](lua_State* lua) { return shelfAction(lua, "join"); }},
     {"split", [](lua_State* lua) { return shelfAction(lua, "split"); }},
     {"shelve", [](lua_State* lua) { return shelfAction(lua, "shelve"); }},
+    {"undo", [](lua_State* lua) { return shelfAction(lua, "undo"); }},
     {"set", luaSet},
     {"stage", luaStage},
     {"clear", luaClear},

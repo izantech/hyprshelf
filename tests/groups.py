@@ -97,12 +97,20 @@ def test(session):
 
     session.move_inside(session.clients()["C"])
     session.click()
-    wait_roles(session, "Group shelved for splitting", {"A", "B"}, "C")
+    grouped_card = wait_roles(session, "Group shelved for splitting", {"A", "B"}, "C")
     session.move_inside(session.clients()["B"])
     session.evaluate(f"{session.shelf}.split()")
     split = session.wait_for("two singleton card slots", lambda: split_geometry(session))
     assert split["A"][1] < split["B"][1], split
     session.snapshot("Group split in place")
+
+    session.evaluate(f"assert({session.shelf}.undo())")
+    undone = wait_roles(session, "Undo restored the grouped card", {"A", "B"}, "C")
+    assert undone == grouped_card, (undone, grouped_card)
+    session.evaluate(f"assert(not {session.shelf}.undo())")
+    session.move_inside(session.clients()["B"])
+    session.evaluate(f"{session.shelf}.split()")
+    session.wait_for("group split again", lambda: session.positions() == split)
 
     if plugin:
         x, y = center(split["A"])
@@ -125,8 +133,10 @@ def test(session):
         assert_adjacent(resized["C"], resized["A"], axis, tolerance=2)
         assert resized["A"][extent] > dropped["A"][extent]
 
+        session.evaluate(f"assert({session.shelf}.undo())")
+        session.wait_for("Undo restored the group proportions", lambda: session.positions() == dropped)
         with hold_modifier(session, "logo", "Super_L"):
-            drag(session, center(resized["A"]), center(resized["B"]))
+            drag(session, center(dropped["A"]), center(dropped["B"]))
         wait_roles(session, "A dragged from stage onto strip", {"A", "B"}, "C")
 
     if session.options.packaged:

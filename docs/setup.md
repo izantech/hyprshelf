@@ -18,6 +18,7 @@ hl.bind("CTRL + ALT + S", function() hl.plugin.hyprshelf.toggle() end)
 hl.bind("CTRL + mouse:272", function() hl.plugin.hyprshelf.join() end, { non_consuming = true })
 hl.bind("CTRL + ALT + G", function() hl.plugin.hyprshelf.split() end)
 hl.bind("CTRL + ALT + H", function() hl.plugin.hyprshelf.shelve() end)
+hl.bind("CTRL + ALT + Z", function() hl.plugin.hyprshelf.undo() end)
 ```
 
 Toggle Shelf on the current workspace, including a visible special workspace. Joining or splitting acts on the card under the pointer. Shelving acts on the focused stage member. Newly opened tiled windows take the stage. Floating and pinned windows retain their normal behavior.
@@ -62,9 +63,16 @@ hl.bind("CTRL + ALT + S", shelf.toggle)
 hl.bind("CTRL + mouse:272", shelf.join, { non_consuming = true })
 hl.bind("CTRL + ALT + G", shelf.split)
 hl.bind("CTRL + ALT + H", shelf.shelve)
+hl.bind("CTRL + ALT + Z", shelf.undo)
 ```
 
 Use `shelf.position("right")` in a binding to change the active shelf in Lua-only mode. Valid edges are `left`, `right`, `top` and `bottom`. The layout reads the edge previously saved by the native menu. Lua-only changes apply until the shelf is toggled off.
+
+## Undo a layout change
+
+Press **Ctrl+Alt+Z** to undo the last successful swap, join, split, shelve, reorder, group resize, or group orientation change on the current Shelf workspace. Undo restores the previous stage, focus, groups, card order, and proportions for the windows still on that workspace. Windows added since the change become individual cards. Each workspace keeps one undo step, which is consumed when used and cleared when Shelf is disabled or the configuration reloads.
+
+Use `hl.plugin.hyprshelf.undo()` or `shelf.undo()` from Lua. The action returns `true` when it restores a layout and `false` when there is no layout to restore.
 
 ## Put a window on stage from a script
 

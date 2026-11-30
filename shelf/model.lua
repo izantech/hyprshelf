@@ -424,6 +424,42 @@ local function copy_set(set)
     return result
 end
 
+function model.record(state, operation, ...)
+    local previous = model.new()
+    previous.stage = state.stage and copy_set(state.stage)
+    for index, card in ipairs(state.cards) do
+        previous.cards[index] = copy_set(card)
+    end
+    if not operation(state, ...) then return false end
+    state.previous = previous
+    return true
+end
+
+function model.undo(state, ids)
+    local previous = state.previous
+    if not previous then return false end
+    state.previous = nil
+
+    local present = {}
+    for _, id in ipairs(ids) do
+        present[id] = true
+    end
+    local stage = previous.stage and retain_members(previous.stage, present)
+    local cards = {}
+    for _, card in ipairs(previous.cards) do
+        local surviving = retain_members(card, present)
+        if surviving then cards[#cards + 1] = surviving end
+    end
+    stage = stage or table.remove(cards, 1)
+    if not stage then return false end
+    for _, id in ipairs(ids) do
+        if present[id] then cards[#cards + 1] = singleton(id) end
+    end
+    state.stage = stage
+    state.cards = cards
+    return true
+end
+
 function model.project_drop(state, id, area, stage_area, slots, plan, edge, native)
     local projected = { stage = state.stage, cards = { table.unpack(state.cards) } }
     if plan.action == "shelve" and #state.stage.members == 1 then
