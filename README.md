@@ -55,6 +55,7 @@ Three terminals open. Focus A and press **Ctrl+Alt+S**. Click B, then C. Each cl
 | Ctrl+Alt+G over a grouped card | Split the group into separate cards |
 | Ctrl+Alt+H | Move the focused stage window to the shelf |
 | Ctrl+Alt+Z | Undo the last layout change on the current workspace |
+| Super+Alt+1–9 | Show and focus a card by its position |
 | Ctrl+Alt+Return | Open another terminal |
 
 The demo runs the Lua layout by default and resizes applications to fit their cards. The HyprPM plugin keeps Wayland previews live at their stage viewport size, consumes the selection click and adds drag gestures. Use it to drag cards onto the stage, rearrange the shelf, or move a stage window back to the strip.

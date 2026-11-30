@@ -23,8 +23,8 @@ python tests/preview.py "$parent" --plugin "$plugin" --packaged --scale 1.6
 | Fixture in [tests](../tests/) | What it checks |
 | --- | --- |
 | `workspace_state.py` | Profile switching, isolated toggles, late workspace creation, persistence across restarts and reloads, and hidden-workspace promotion without focus or pointer changes. Run in Lua-only and packaged modes at scales 1 and 1.6. |
-| `swaps.py` | A → B → C swaps, stable slots, focus and layout restoration |
 | `groups.py` | Join, split, restore, undo, close and move. The optional plugin adds drag and resize coverage. |
+| `swaps.py` | A → B → C swaps, stable slots, numbered shortcuts, focus and layout restoration |
 | `menu.py` | Four strip positions, label and card input, keyboard navigation, close actions, stale targets and persisted workspace preferences across a compositor restart. Use `--frames DIRECTORY --save-dialog` for captures and the GTK confirmation client. |
 | `desktop.py` | Per-workspace layout rules, fullscreen, floating and pinned windows, monitor migration and disconnect. Supply `--overview` with a matching hyprexpo plugin to exercise F3. |
 | `preview.py` | Responsive browser viewport, motion and selection clicks. Compare `--lua-control` with `--plugin` at scales 1 and 1.6. |
@@ -35,7 +35,7 @@ python tests/preview.py "$parent" --plugin "$plugin" --packaged --scale 1.6
 
 ## After a Hyprland upgrade
 
-The plugin checks the Hyprland revision and plugin ABI hash at load time. Inspect each private hook's signature and call sites in the matching compositor source before updating the pin. The current implementation intercepts Wayland backend configuration, surface rendering and damage, pointer routing and layout drag initiation.
+The plugin checks the Hyprland revision and plugin ABI hash at load time. Inspect each private hook's signature and call sites in the matching compositor source before updating the pin. The current implementation intercepts Wayland backend configuration, surface rendering and damage, pointer routing, keyboard modifier updates and layout drag initiation.
 
 Run the Lua-only swap test first. Build against the reviewed headers, load and unload the plugin in a nested compositor, then repeat the browser, group, input and desktop checks. Compare drag hit targets and rendered boundaries at both integer and fractional scale.
 

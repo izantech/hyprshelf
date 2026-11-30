@@ -545,6 +545,16 @@ function Shelf.menu_action(key, action, ids, argument)
     end
 end
 
+function Shelf.activate(index)
+    if type(index) ~= "number" or index < 1 or index % 1 ~= 0 then return false end
+    local entry = visible_entry(hl.get_active_monitor())
+    local card = entry and entry.state.cards[index]
+    local id = card and card.focus
+    local window = id and entry.windows[id]
+    if not is_eligible(window) or window.workspace ~= entry.workspace then return false end
+    return refresh(entry, model.record(entry.state, model.promote, id))
+end
+
 function Shelf.join()
     local entry = visible_entry(hl.get_monitor_at_cursor())
     local id = entry and card_at_pointer(entry)

@@ -25,10 +25,10 @@ hl.on("hyprland.start", function()
     end
 end)
 
-local function action(name)
+local function action(name, argument)
     return function()
         local actions = shelf or hl.plugin.hyprshelf
-        actions[name]()
+        actions[name](argument)
     end
 end
 
@@ -39,5 +39,8 @@ hl.bind("F9", hl.dsp.layout("togglesplit"))
 hl.bind("CTRL + ALT + G", action("split"))
 hl.bind("CTRL + ALT + H", action("shelve"))
 hl.bind("CTRL + ALT + Z", action("undo"))
+for index = 1, 9 do
+    hl.bind("SUPER + ALT + " .. index, action("activate", index))
+end
 hl.bind("CTRL + ALT + Return", hl.dsp.exec_cmd("kitty"))
 hl.bind("CTRL + ALT + Escape", hl.dsp.exit())

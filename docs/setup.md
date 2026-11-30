@@ -19,9 +19,14 @@ hl.bind("CTRL + mouse:272", function() hl.plugin.hyprshelf.join() end, { non_con
 hl.bind("CTRL + ALT + G", function() hl.plugin.hyprshelf.split() end)
 hl.bind("CTRL + ALT + H", function() hl.plugin.hyprshelf.shelve() end)
 hl.bind("CTRL + ALT + Z", function() hl.plugin.hyprshelf.undo() end)
+for index = 1, 9 do
+    hl.bind("SUPER + ALT + " .. index, function() hl.plugin.hyprshelf.activate(index) end)
+end
 ```
 
 Toggle Shelf on the current workspace, including a visible special workspace. Joining or splitting acts on the card under the pointer. Shelving acts on the focused stage member. Newly opened tiled windows take the stage. Floating and pinned windows retain their normal behavior.
+
+**Super+Alt+1–9** brings the corresponding card to the stage and focuses its last active window. Numbering starts at 1 from the top of a vertical strip or from the left of a horizontal strip. Each group counts as one card. The native plugin shows the numbers on the active monitor while both modifiers are held.
 
 If your configuration already runs `hyprpm reload` at startup, it will load HyprShelf along with your other enabled plugins. Otherwise, add this hook.
 
@@ -64,6 +69,9 @@ hl.bind("CTRL + mouse:272", shelf.join, { non_consuming = true })
 hl.bind("CTRL + ALT + G", shelf.split)
 hl.bind("CTRL + ALT + H", shelf.shelve)
 hl.bind("CTRL + ALT + Z", shelf.undo)
+for index = 1, 9 do
+    hl.bind("SUPER + ALT + " .. index, function() shelf.activate(index) end)
+end
 ```
 
 Use `shelf.position("right")` in a binding to change the active shelf in Lua-only mode. Valid edges are `left`, `right`, `top` and `bottom`. The layout reads the edge previously saved by the native menu. Lua-only changes apply until the shelf is toggled off.
@@ -86,6 +94,11 @@ Pass the address from `hyprctl clients -j`, with or without the `address:` prefi
 The action returns `true` when it promotes a card and `false` when nothing changes.
 It leaves the active window, visible workspaces and pointer in place. In Lua-only mode,
 call `package.loaded.hyprshelf.show` instead.
+
+Use `hl.plugin.hyprshelf.activate(index)` or `package.loaded.hyprshelf.activate(index)`
+to select a card by its 1-based position in the active workspace and focus it.
+The action returns `false` if the position is invalid or there is no card at that
+position.
 
 For example, select a Kitty window on workspace 4.
 

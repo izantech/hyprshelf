@@ -68,6 +68,7 @@ using Desktop::View::IGeometric;
 
 constexpr std::string_view revision = "11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947";
 constexpr double dragThreshold = 8;
+constexpr size_t shortcutCount = 9;
 
 struct Role {
     PHLWINDOWREF window;
@@ -169,6 +170,7 @@ CFunctionHook* damageHook = nullptr;
 CFunctionHook* pointerFocusHook = nullptr;
 CFunctionHook* pointerMotionHook = nullptr;
 CFunctionHook* beginDragHook = nullptr;
+CFunctionHook* keyboardModHook = nullptr;
 
 uintptr_t addressOf(const CWindow* window) {
     return reinterpret_cast<uintptr_t>(window);
@@ -809,6 +811,57 @@ void menuKeyboard(const IKeyboard::SKeyEvent& event, Event::SCallbackInfo& info)
                 activateMenuRow({panel.page, *selected}, true);
             break;
         default: break;
+    }
+}
+
+bool cardShortcutsHeld() {
+    constexpr auto shortcut = Input::HL_MODIFIER_META | Input::HL_MODIFIER_ALT;
+    constexpr auto modifiers = shortcut | Input::HL_MODIFIER_SHIFT | Input::HL_MODIFIER_CTRL |
+        Input::HL_MODIFIER_MOD3 | Input::HL_MODIFIER_MOD5;
+    return (g_pInputManager->getModsFromAllKBs() & modifiers) == shortcut;
+}
+
+void damageCardShortcuts() {
+    for (const auto& [key, strip] : strips) {
+        if (!strip.cards.empty())
+            g_pHyprRenderer->damageBox(strip.box);
+    }
+}
+
+void keyboardMod(CInputManager* input, SP<IKeyboard> keyboard) {
+    using Original = void (*)(CInputManager*, SP<IKeyboard>);
+    const bool wasHeld = cardShortcutsHeld();
+    reinterpret_cast<Original>(keyboardModHook->m_original)(input, std::move(keyboard));
+    if (wasHeld != cardShortcutsHeld())
+        damageCardShortcuts();
+}
+
+void drawCardShortcuts(const Event::SRenderStageEvent& event) {
+    if (event.stage != RENDER_POST_WINDOWS || !event.context || !event.monitor ||
+        event.monitor != Desktop::focusState()->monitor() || !cardShortcutsHeld() ||
+        g_pSessionLockManager->isSessionLocked())
+        return;
+
+    const auto strip = strips.find(visibleStripKey(event.monitor));
+    if (strip == strips.end())
+        return;
+
+    auto& context = event.context->get();
+    auto& pass = context.m_currentPass ? *context.m_currentPass : context.m_pass;
+    const auto scale = event.monitor->m_scale;
+    for (size_t index = 0; index < std::min(shortcutCount, strip->second.cards.size()); ++index) {
+        const auto& card = strip->second.cards[index].box;
+        const auto side = std::min({24.0, card.w - 4, card.h - 4});
+        if (side < 10)
+            continue;
+        const CBox box{card.x + 2, card.y + 2, side, side};
+        CRectPassElement::SRectData badge;
+        badge.box = box.copy().translate(-event.monitor->m_position).scale(scale).round();
+        badge.color = CHyprColor{0xff171c24};
+        badge.round = std::round(5 * scale);
+        pass.add(makeUnique<CRectPassElement>(badge));
+        ShelfLabels::drawText(event, badge.box, std::to_string(index + 1), CHyprColor{0xfff4f6fa},
+                              std::min(14.0, side * 0.68), true, true);
     }
 }
 
@@ -1525,6 +1578,10 @@ int setStrip(lua_State* lua) {
     const char* keyText = luaL_checkstring(lua, 1);
     const char* edgeText = luaL_optstring(lua, 2, nullptr);
     const std::string key = keyText;
+    const auto previous = strips.find(key);
+    const bool hintsHeld = cardShortcutsHeld();
+    if (hintsHeld && previous != strips.end())
+        g_pHyprRenderer->damageBox(previous->second.box);
     if (!edgeText) {
         strips.erase(key);
         validateMenu();
@@ -1566,10 +1623,11 @@ int setStrip(lua_State* lua) {
         lua_pop(lua, 1);
     }
     if (shelfMenu && shelfMenu->key == key) {
-        const auto previous = strips.find(key);
         if (previous == strips.end() || previous->second.edge != strip.edge)
             dismissMenu();
     }
+    if (hintsHeld && !strip.cards.empty())
+        g_pHyprRenderer->damageBox(strip.box);
     strips.insert_or_assign(key, std::move(strip));
     validateMenu();
     return 0;
@@ -1879,6 +1937,7 @@ constexpr std::pair<const char*, PLUGIN_LUA_FN> luaBindings[]{
     {"split", [](lua_State* lua) { return shelfAction(lua, "split"); }},
     {"shelve", [](lua_State* lua) { return shelfAction(lua, "shelve"); }},
     {"undo", [](lua_State* lua) { return shelfAction(lua, "undo"); }},
+    {"activate", [](lua_State* lua) { return shelfAction(lua, "activate", lua_gettop(lua) > 0); }},
     {"set", luaSet},
     {"stage", luaStage},
     {"clear", luaClear},
@@ -1944,6 +2003,7 @@ const std::array hooks = {
     HookSpec{"damageSurface", "IHyprRenderer::damageSurface(", reinterpret_cast<void*>(&damageSurface), &damageHook},
     HookSpec{"setPointerFocus", "CSeatManager::setPointerFocus(", reinterpret_cast<void*>(&setPointerFocus), &pointerFocusHook},
     HookSpec{"sendPointerMotion", "CSeatManager::sendPointerMotion(", reinterpret_cast<void*>(&sendPointerMotion), &pointerMotionHook},
+    HookSpec{"onKeyboardMod", "CInputManager::onKeyboardMod(", reinterpret_cast<void*>(&keyboardMod), &keyboardModHook},
     HookSpec{"beginDragTarget", "CLayoutManager::beginDragTarget(", reinterpret_cast<void*>(&beginDragTarget), &beginDragHook},
 };
 
@@ -2026,6 +2086,8 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE pluginHandle) {
     });
     menuMonitorLayout = Event::bus()->m_events.monitor.layoutChanged.listen(dismissMenu);
     menuMonitorFocused = Event::bus()->m_events.monitor.focused.listen([](PHLMONITOR monitor) {
+        if (cardShortcutsHeld())
+            damageCardShortcuts();
         if (shelfMenu && shelfMenu->monitor.lock() != monitor)
             dismissMenu();
     });
@@ -2045,11 +2107,14 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE pluginHandle) {
     });
     renderStage = Event::bus()->m_events.render.stage.listen([](const Event::SRenderStageEvent& event) {
         ShelfLabels::render(event);
+        drawCardShortcuts(event);
         drawDragVisuals(event);
         drawMenu(event);
     });
     configReload = Event::bus()->m_events.config.preReload.listen([] {
         dismissMenu();
+        if (cardShortcutsHeld())
+            damageCardShortcuts();
         strips.clear();
         ShelfLabels::clear();
         cancelGesture();
@@ -2085,6 +2150,8 @@ APICALL EXPORT void PLUGIN_EXIT() {
     menuMonitorFocused.reset();
     menuWorkspaceMove.reset();
     dismissMenu();
+    if (cardShortcutsHeld())
+        damageCardShortcuts();
     strips.clear();
     ShelfLabels::clear();
     cancelGesture();
