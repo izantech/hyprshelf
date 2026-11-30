@@ -362,11 +362,14 @@ local function horizontal_strip(edge)
     return edge == "top" or edge == "bottom"
 end
 
-function model.drop_target(state, id, x, y, area, stage_area, slots, edge)
+function model.drop_target(state, id, x, y, area, stage_area, slots, edge, strip_options)
     if x < area.x or y < area.y or x >= area.x + area.w or y >= area.y + area.h then
         return
     end
     local card = card_index(state, id)
+    if strip_options and strip_options.collapse and #state.cards == 0 and state.stage and #state.stage.members > 1 then
+        stage_area = model.geometry(area, 1, edge, nil, strip_options)
+    end
     if x >= stage_area.x and x < stage_area.x + stage_area.w
         and y >= stage_area.y and y < stage_area.y + stage_area.h then
         if card then
@@ -408,8 +411,8 @@ local function apply_drop(state, id, stage_area, plan)
     end
 end
 
-function model.drop(state, id, x, y, area, stage_area, slots, edge)
-    local plan = model.drop_target(state, id, x, y, area, stage_area, slots, edge)
+function model.drop(state, id, x, y, area, stage_area, slots, edge, strip_options)
+    local plan = model.drop_target(state, id, x, y, area, stage_area, slots, edge, strip_options)
     return plan ~= nil and apply_drop(state, id, stage_area, plan)
 end
 
@@ -460,7 +463,7 @@ function model.undo(state, ids)
     return true
 end
 
-function model.project_drop(state, id, area, stage_area, slots, plan, edge, native)
+function model.project_drop(state, id, area, stage_area, slots, plan, edge, native, strip_options)
     local projected = { stage = state.stage, cards = { table.unpack(state.cards) } }
     if plan.action == "shelve" and #state.stage.members == 1 then
         projected.cards[1] = copy_set(state.cards[1])
@@ -470,7 +473,7 @@ function model.project_drop(state, id, area, stage_area, slots, plan, edge, nati
     apply_drop(projected, id, stage_area, plan)
 
     local label_rows = native and model.label_rows(projected) or 0
-    local stage, cards = model.geometry(area, #projected.cards, edge, label_rows)
+    local stage, cards = model.geometry(area, #projected.cards, edge, label_rows, strip_options)
     local vacancy, target
     if plan.source then
         vacancy = slots[plan.source]
@@ -495,9 +498,17 @@ function model.label_rows(state)
     return #state.cards > 0 and 2 or 0
 end
 
-function model.geometry(area, card_count, edge, label_rows)
+function model.strip_thickness(area, edge, size)
+    local length = horizontal_strip(edge) and area.h or area.w
+    if not size then return math.min(length / 5, 240) end
+    local maximum = length * 0.45
+    return math.max(math.min(64, maximum), math.min(size, maximum))
+end
+
+function model.geometry(area, card_count, edge, label_rows, strip_options)
     local horizontal = horizontal_strip(edge)
-    local thickness = math.min((horizontal and area.h or area.w) / 5, 240)
+    local thickness = model.strip_thickness(area, edge, strip_options and strip_options.size)
+    if card_count == 0 and strip_options and strip_options.collapse then thickness = 0 end
     local stage = { x = area.x, y = area.y, w = area.w, h = area.h }
     local strip = { x = area.x, y = area.y, w = area.w, h = area.h }
     if horizontal then

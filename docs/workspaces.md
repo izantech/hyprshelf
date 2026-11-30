@@ -33,6 +33,6 @@ its set before atomically replacing the active marker. After committing the
 marker, the adapter disables entries absent from the new set and enables
 matching workspaces that exist. It leaves existing entries in the intersection
 in place. Startup, config reload, monitor layout changes and workspace creation
-restore from the active set. Strip-edge files are shared across profiles.
+restore from the active set. Strip position, size and collapse preferences are shared across profiles.
 
 [State and geometry](layout.md) · [Documentation index](README.md)

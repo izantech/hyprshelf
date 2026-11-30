@@ -25,6 +25,7 @@ struct Strip {
     std::string edge;
     CBox box;
     std::vector<Card> cards;
+    bool collapse = false;
 };
 
 enum class Page { main, position, close };

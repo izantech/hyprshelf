@@ -37,6 +37,14 @@ end
 local shelf = dofile("hyprshelf.lua")
 shelf.toggle()
 assert(read("enabled-workspaces") == "34\n" and enabled == 1)
+workspace.tiled_layout = "lua:hyprshelf"
+assert(shelf.strip_size(175) and read("34.size") == "175")
+assert(shelf.collapse_empty(true) and read("34.collapse") == "1")
+assert(not shelf.strip_size(math.huge) and read("34.size") == "175")
+assert(not shelf.collapse_empty("false") and read("34.collapse") == "1")
+assert(shelf.strip_size() and read("34.size") == "auto")
+assert(shelf.collapse_empty(false) and read("34.collapse") == "0")
+workspace.tiled_layout = "dwindle"
 local rename = os.rename
 os.rename = function() return nil end
 assert(not pcall(shelf.toggle))

@@ -76,6 +76,13 @@ end
 
 Use `shelf.position("right")` in a binding to change the active shelf in Lua-only mode. Valid edges are `left`, `right`, `top` and `bottom`. The layout reads the edge previously saved by the native menu. Lua-only changes apply until the shelf is toggled off.
 
+Both modes provide `strip_size(pixels)` to set the active workspace’s strip
+thickness in logical pixels and `strip_size()` to restore automatic sizing.
+Use `collapse_empty(true)` to hide the strip when there are no cards or
+`collapse_empty(false)` to reserve its space at all times. Call these functions
+on `shelf` in Lua-only mode or on `hl.plugin.hyprshelf` with the native plugin.
+Both settings persist per workspace.
+
 ## Undo a layout change
 
 Press **Ctrl+Alt+Z** to undo the last successful swap, join, split, shelve, reorder, group resize, or group orientation change on the current Shelf workspace. Undo restores the previous stage, focus, groups, card order, and proportions for the windows still on that workspace. Windows added since the change become individual cards. Each workspace keeps one undo step, which is consumed when used and cleared when Shelf is disabled or the configuration reloads.
@@ -95,11 +102,6 @@ The action returns `true` when it promotes a card and `false` when nothing chang
 It leaves the active window, visible workspaces and pointer in place. In Lua-only mode,
 call `package.loaded.hyprshelf.show` instead.
 
-Use `hl.plugin.hyprshelf.activate(index)` or `package.loaded.hyprshelf.activate(index)`
-to select a card by its 1-based position in the active workspace and focus it.
-The action returns `false` if the position is invalid or there is no card at that
-position.
-
 For example, select a Kitty window on workspace 4.
 
 ```sh
@@ -110,6 +112,11 @@ address=$(hyprctl clients -j | jq -er '
   ) | .address)
 ') && hyprctl repl "return hl.plugin.hyprshelf.show(\"$address\")"
 ```
+
+Use `hl.plugin.hyprshelf.activate(index)` or `package.loaded.hyprshelf.activate(index)`
+to select a card by its 1-based position in the active workspace and focus it.
+The action returns `false` if the position is invalid or there is no card at that
+position.
 
 ## Switch Shelf profiles from a script
 
@@ -148,6 +155,17 @@ after a compositor or configuration restart.
 Right-click a thumbnail or its label. **Show** swaps the card with the stage. **Join stage** adds its windows to the current stage. **Separate windows** turns a grouped card into individual cards. **Close** asks the application to close its window. On a grouped card, choose a window by name and title, or choose **Close entire group**. Applications handle save prompts normally.
 
 Right-click the empty strip for **Strip position**, including when the workspace has no cards. Hover over **Strip position** or a grouped card’s **Close** row to open its submenu beside the main menu. Use Right and Left to enter and leave a submenu with the keyboard, and Enter to choose an action. Escape or a click outside dismisses the menu. Shelf saves the selected edge for each workspace in `$XDG_STATE_HOME/hyprshelf` (by default `~/.local/state/hyprshelf`). Numbered workspaces keep their preference by number and named workspaces by name. A new workspace preference defaults to the left edge.
+
+Drag the boundary between the strip and the stage with the left mouse button to
+resize the strip. Automatic sizing starts at one fifth of the available width or
+height, up to 240 logical pixels. Custom sizes range from 64 logical pixels to
+45% of the available dimension on typical monitors.
+
+The strip reserves space even when it contains no cards. Choose **Hide when
+empty** under **Strip position** to give that space back to the stage until a
+card appears. Right-click the workspace edge where the collapsed strip was to
+choose **Always show strip**. Drag a member of a stage group toward that edge to
+shelve it and bring the strip back.
 
 A single window shows its application icon and name, with its title underneath when different. A small colored tile beside the text follows each window between the strip and stage. Group labels list members in order and show up to three overlapping tiles in their members’ colors. Groups larger than three show the first two members and a count of the remaining windows. Shelf reduces the number of label rows when space is tight.
 

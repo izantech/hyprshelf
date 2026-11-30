@@ -7,10 +7,10 @@ lua tests/model.lua
 sh tests/preferences.sh
 ```
 
-The integration fixtures start a nested Hyprland with private XDG directories and send input to that instance. They require a parent Wayland socket, Python, Kitty, wlrctl and wtype. Visual checks also use grim and Pillow. The browser fixture needs a Wayland Chromium-based browser. Use a fixture's `--help` for executable overrides.
+The integration fixtures start a nested Hyprland with private XDG directories and send input to that instance. They require a parent Wayland socket, Python, Kitty, wlrctl and wtype. Visual checks also use grim and Pillow. The browser fixture needs a Wayland Chromium-based browser. Use a headless parent with a private Wayland socket when the desktop is in use. A parent socket from the interactive session opens a visible test window. Use a fixture's `--help` for executable overrides.
 
 ```sh
-parent="$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+parent="/absolute/path/to/private/runtime/wayland-1"
 plugin="$PWD/native/hyprshelf.so"
 python tests/swaps.py "$parent"
 make -C native
@@ -23,9 +23,9 @@ python tests/preview.py "$parent" --plugin "$plugin" --packaged --scale 1.6
 | Fixture in [tests](../tests/) | What it checks |
 | --- | --- |
 | `workspace_state.py` | Profile switching, isolated toggles, late workspace creation, persistence across restarts and reloads, and hidden-workspace promotion without focus or pointer changes. Run in Lua-only and packaged modes at scales 1 and 1.6. |
-| `groups.py` | Join, split, restore, undo, close and move. The optional plugin adds drag and resize coverage. |
 | `swaps.py` | A → B → C swaps, stable slots, numbered shortcuts, focus and layout restoration |
-| `menu.py` | Four strip positions, label and card input, keyboard navigation, close actions, stale targets and persisted workspace preferences across a compositor restart. Use `--frames DIRECTORY --save-dialog` for captures and the GTK confirmation client. |
+| `groups.py` | Join, split, restore, undo, close and move. The optional plugin adds drag and resize coverage. |
+| `menu.py` | Four strip positions, live strip resizing, empty-strip collapse, label and card input, keyboard navigation, close actions, stale targets and persisted workspace preferences across a compositor restart. Use `--frames DIRECTORY --save-dialog` for captures and the GTK confirmation client. |
 | `desktop.py` | Per-workspace layout rules, fullscreen, floating and pinned windows, monitor migration and disconnect. Supply `--overview` with a matching hyprexpo plugin to exercise F3. |
 | `preview.py` | Responsive browser viewport, motion and selection clicks. Compare `--lua-control` with `--plugin` at scales 1 and 1.6. |
 | `subsurface.py` | Subsurface placement, cropping, damage and transient activation. Builds its client with a C compiler, wayland-scanner, wayland-protocols and Wayland client headers. |

@@ -369,4 +369,38 @@ model.reconcile(history, { "F" }, "F")
 assert(not model.undo(history, { "F" }))
 expect_roles(history, "F")
 
+local resize_area = { x = 75, y = 90, w = 800, h = 600 }
+local hide_empty = { size = 180, collapse = true }
+for _, edge in ipairs({ "left", "right", "top", "bottom" }) do
+    local horizontal = edge == "top" or edge == "bottom"
+    local size_field = horizontal and "h" or "w"
+    local axis = horizontal and "y" or "x"
+    local state = model.new()
+    model.reconcile(state, { "A", "B" }, "A")
+    local original_stage = model.geometry(resize_area, 1, edge, 0, hide_empty)
+    assert(model.join(state, "B", original_stage))
+
+    local stage, empty_slots, strip = model.geometry(resize_area, 0, edge, 0, hide_empty)
+    assert(stage.x == resize_area.x and stage.y == resize_area.y)
+    assert(stage.w == resize_area.w and stage.h == resize_area.h)
+    assert(strip[size_field] == 0)
+
+    local permanent_stage, _, permanent_strip = model.geometry(resize_area, 0, edge, nil, { size = 180 })
+    assert(permanent_strip[size_field] == 180)
+    assert(permanent_stage[size_field] == resize_area[size_field] - 180)
+    assert(permanent_stage[axis] == original_stage[axis])
+    local x, y = permanent_strip.x + permanent_strip.w / 2, permanent_strip.y + permanent_strip.h / 2
+    local plan = model.drop_target(state, "B", x, y, resize_area, stage, empty_slots, edge, hide_empty)
+    assert(plan and plan.action == "shelve")
+    local projected, projected_stage, _, target =
+        model.project_drop(state, "B", resize_area, stage, empty_slots, plan, edge, true, hide_empty)
+    assert(projected_stage[size_field] == permanent_stage[size_field] and target)
+    assert(model.drop(state, "B", x, y, resize_area, stage, empty_slots, edge, hide_empty))
+    expect_roles(state, "A", "B")
+    expect_roles(projected, "A", "B")
+
+    assert(model.strip_thickness(resize_area, edge, 1) == 64)
+    assert(model.strip_thickness(resize_area, edge, 1000) == resize_area[size_field] * 0.45)
+end
+
 print("Shelf model tests passed")

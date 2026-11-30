@@ -80,9 +80,9 @@ def roles(session, *cards):
     session.wait_for(f"cards {cards}", lambda: active_cards() == set(cards))
 
 
-def open_shelf(session, stage, *cards, restored=False):
+def open_shelf(session, stage, *cards, restored=False, app_id="hyprshelf-test"):
     for title, color in zip((stage, *cards), ("#18283f", "#26382a", "#432e34")):
-        session.open_terminal(title, options=("-o", "cursor_blink_interval=0", "-o", f"background={color}"))
+        session.open_terminal(title, app_id=app_id, options=("-o", "cursor_blink_interval=0", "-o", f"background={color}"))
     session.clear_maximized_windows()
     focus(session, stage)
     if not restored:
@@ -123,7 +123,7 @@ def change_edge(session, pointer, edge, stage, card):
         right = left + 218
         fits = right + 206 <= monitor["x"] + monitor["width"] / monitor["scale"]
         x = right + 35 if fits else left - 35
-        y = min(top + 68, monitor["y"] + monitor["height"] / monitor["scale"] - 154)
+        y = min(top + 68, monitor["y"] + monitor["height"] / monitor["scale"] - 188)
         pointer.move(round(x), round(y + 6 + (EDGES.index(edge) + 0.5) * 34))
         capture(session, **{"submenu_right" if fits else "submenu_left": frame(session)})
         pointer.click()
@@ -265,6 +265,74 @@ def disappearing_target(session):
         session.wait_for("Return delivered to stage after menu target closed", marker.exists)
 
 
+def open_resize_shelf(session, restored=False):
+    session.evaluate('hl.window_rule({name="resize-test", match={class="hyprshelf-resize-test"}, suppress_event="maximize"})')
+    workspace(session, 7)
+    open_shelf(session, "Resize", restored=restored, app_id="hyprshelf-resize-test")
+
+
+def resize_test(session):
+    open_resize_shelf(session)
+    x, y, w, h = work_area(session)
+    with VirtualPointer(session) as pointer:
+        for edge in EDGES:
+            session.evaluate(f'assert(hl.plugin.hyprshelf.position("{edge}"))')
+            session.evaluate("assert(hl.plugin.hyprshelf.strip_size(150))")
+            extent = w if edge in ("left", "right") else h
+            axis = 2 if edge in ("left", "right") else 3
+            before = session.positions()["Resize"][axis]
+            resized = min(196, extent * 0.45)
+            if edge == "left":
+                start, end = (x + 150, y + h / 2), (x + resized, y + h / 2)
+            elif edge == "right":
+                start, end = (x + w - 150, y + h / 2), (x + w - resized, y + h / 2)
+            elif edge == "top":
+                start, end = (x + w / 2, y + 150), (x + w / 2, y + resized)
+            else:
+                start, end = (x + w / 2, y + h - 150), (x + w / 2, y + h - resized)
+            pointer.move(*map(round, start))
+            pointer.button(272, True)
+            pointer.move(*map(round, end))
+            expected = before - (resized - 150)
+            session.wait_for(f"{edge} strip to resize while held",
+                             lambda: abs(session.positions()["Resize"][axis] - expected) <= 3)
+            pointer.button(272, False)
+            path = Path(session.state) / "hyprshelf" / "37.size"
+            assert abs(float(path.read_text()) - resized) <= 3
+
+        before_cancel = session.positions()["Resize"]
+        pointer.move(*map(round, end))
+        pointer.button(272, True)
+        pointer.move(*map(round, start))
+        session.wait_for("strip to resize before cancellation",
+                         lambda: session.positions()["Resize"] != before_cancel)
+        keys(session, "Escape")
+        pointer.button(272, False)
+        session.wait_for("Escape to restore the strip size",
+                         lambda: session.positions()["Resize"] == before_cancel)
+
+        right_click(pointer, (round(x + w / 2), round(y + h - 4)))
+        activate(session, 0)
+        activate(session, 4, selected=0)
+        session.wait_for("strip to collapse with one window",
+                         lambda: session.positions()["Resize"][3] >= h - 12)
+        second = session.open_terminal("Resize card", app_id="hyprshelf-resize-test")
+        roles(session, "Resize")
+        session.wait_for("strip to return with a card",
+                         lambda: session.positions()["Resize card"][3] < h - 50)
+        stop(second)
+        roles(session)
+        session.wait_for("strip to collapse after closing the last card",
+                         lambda: session.positions()["Resize"][3] >= h - 12)
+
+        right_click(pointer, (round(x + w / 2), round(y + h - 4)))
+        activate(session, 0)
+        activate(session, 4, selected=0)
+        session.wait_for("permanent strip to return from the edge menu",
+                         lambda: session.positions()["Resize"][3] < h - 50)
+        session.evaluate("hl.plugin.hyprshelf.collapse_empty(true)")
+
+
 def restart_test(session):
     load(session)
     open_shelf(session, "A", "B", restored=True)
@@ -272,6 +340,12 @@ def restart_test(session):
     workspace(session, "name:menu-test")
     open_shelf(session, "D", "E", restored=True)
     wait_edge(session, "right", "D", "E")
+    open_resize_shelf(session, restored=True)
+    _, _, _, h = work_area(session)
+    assert session.positions()["Resize"][3] >= h - 12
+    session.evaluate("hl.plugin.hyprshelf.collapse_empty(false)")
+    session.wait_for("persisted strip size after a compositor restart",
+                     lambda: abs(session.positions()["Resize"][3] - (h - min(196, h * 0.45))) < 12)
 
 
 def empty_workspace_test(session):
@@ -362,6 +436,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="hyprshelf-menu-state-") as state:
         with MenuSession(options, state) as session:
             test(session)
+            resize_test(session)
         with MenuSession(options, state) as session:
             restart_test(session)
             empty_workspace_test(session)

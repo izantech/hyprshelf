@@ -138,7 +138,17 @@ std::unordered_map<const CWaylandBackend*, uintptr_t> previews;
 std::optional<Gesture> gesture;
 std::optional<ClientPress> clientPress;
 std::optional<uint32_t> cancelledRelease;
-bool hoveringCard = false;
+std::string_view hoverCursor;
+struct StripResize {
+    PHLMONITORREF monitor;
+    std::string key;
+    std::string edge;
+    Vector2D origin;
+    double thickness;
+    bool moved = false;
+};
+std::optional<StripResize> stripResize;
+bool stripResizeRelease = false;
 std::unordered_map<std::string, ShelfMenu::Strip> strips;
 std::optional<ShelfMenu::Menu> shelfMenu;
 SP<CEventLoopTimer> submenuDelay;
@@ -462,15 +472,35 @@ bool menuInputAvailable() {
     return !layer || layer->m_keyboardInteractivity != ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE;
 }
 
+bool horizontalStrip(std::string_view edge) {
+    return edge == "top" || edge == "bottom";
+}
+
+bool stripResizeHit(const ShelfMenu::Strip& strip, const Vector2D& position) {
+    if (strip.collapse && strip.cards.empty())
+        return false;
+    const auto& box = strip.box;
+    constexpr double handleWidth = 6;
+    if (horizontalStrip(strip.edge))
+        return position.x >= box.x && position.x < box.x + box.w &&
+            std::abs(position.y - (strip.edge == "top" ? box.y + box.h : box.y)) <= handleWidth;
+    return position.y >= box.y && position.y < box.y + box.h &&
+        std::abs(position.x - (strip.edge == "left" ? box.x + box.w : box.x)) <= handleWidth;
+}
+
 using SetPointerFocus = void (*)(CSeatManager*, SP<CWLSurfaceResource>, const Vector2D&);
-void setCardHover(bool hovering) {
-    if (hoveringCard == hovering)
+void setHoverCursor(std::string_view cursor) {
+    if (hoverCursor == cursor)
         return;
-    hoveringCard = hovering;
-    if (hovering)
-        Pointer::Cursor::overrideController->setOverride("grab", Pointer::Cursor::CURSOR_OVERRIDE_DND);
-    else
+    hoverCursor = cursor;
+    if (cursor.empty())
         Pointer::Cursor::overrideController->unsetOverride(Pointer::Cursor::CURSOR_OVERRIDE_DND);
+    else
+        Pointer::Cursor::overrideController->setOverride(std::string{cursor}, Pointer::Cursor::CURSOR_OVERRIDE_DND);
+}
+
+void setCardHover(bool hovering) {
+    setHoverCursor(hovering ? "grab" : "");
 }
 
 void setPointerFocus(CSeatManager* seat, SP<CWLSurfaceResource> surface, const Vector2D& position) {
@@ -483,8 +513,12 @@ void setPointerFocus(CSeatManager* seat, SP<CWLSurfaceResource> surface, const V
     const auto strip = interactive && (!layer || layer->m_layer < ZWLR_LAYER_SHELL_V1_LAYER_TOP) &&
         !(window && window->isFloating()) ? visibleStrip(cursor) : nullptr;
     const bool cardHit = strip && stripCardAt(*strip, cursor);
-    if (!gesture)
-        setCardHover(interactive && !shelfMenu && (cardHit || (card && card->getWindowMainSurfaceBox().containsPoint(cursor))));
+    if (!gesture && !stripResize) {
+        if (strip && !shelfMenu && stripResizeHit(*strip, cursor))
+            setHoverCursor(horizontalStrip(strip->edge) ? "ns-resize" : "ew-resize");
+        else
+            setCardHover(interactive && !shelfMenu && (cardHit || (card && card->getWindowMainSurfaceBox().containsPoint(cursor))));
+    }
     reinterpret_cast<SetPointerFocus>(pointerFocusHook->m_original)(seat, card || cardHit || (interactive && shelfMenu && !layer) ? nullptr : surface, position);
 }
 
@@ -564,6 +598,7 @@ void layoutMenu(ShelfMenu::Menu& menu, ShelfMenu::Page page, bool selectFirst) {
         const auto& current = strips.at(menu.key).edge;
         for (const auto& [label, edge] : {std::pair{"Left", "left"}, {"Right", "right"}, {"Top", "top"}, {"Bottom", "bottom"}})
             panel.rows.push_back({current == edge ? std::string{label} + "  ✓" : label, "position", {}, edge});
+        panel.rows.push_back({strips.at(menu.key).collapse ? "Always show strip" : "Hide when empty", "collapse"});
     } else {
         for (const auto& member : menu.members) {
             const auto role = roles.find(member.address);
@@ -639,6 +674,61 @@ void callMenuAction(const ShelfMenu::Menu& menu, const ShelfMenu::Row& row) {
         lua_pushnil(lua);
     (void)caller.callPushed(4, Config::Lua::CLuaCaller::LUA_TIMEOUT_EVENT_CALLBACK_MS, name);
     lua_settop(lua, base);
+}
+
+void callStripResize(const std::string& key, double size, const char* phase) {
+    const auto manager = Config::Lua::mgr();
+    if (!manager)
+        return;
+    auto& caller = manager->caller();
+    auto* lua = caller.state();
+    const int base = lua_gettop(lua);
+    constexpr const char* name = "resize_strip";
+    luaL_getsubtable(lua, LUA_REGISTRYINDEX, LUA_LOADED_TABLE);
+    lua_getfield(lua, -1, "hyprshelf");
+    if (lua_istable(lua, -1) && lua_getfield(lua, -1, name) == LUA_TFUNCTION) {
+        lua_pushlstring(lua, key.data(), key.size());
+        lua_pushnumber(lua, size);
+        lua_pushstring(lua, phase);
+        (void)caller.callPushed(3, Config::Lua::CLuaCaller::LUA_TIMEOUT_EVENT_CALLBACK_MS, name);
+    }
+    lua_settop(lua, base);
+}
+
+void cancelStripResize() {
+    const auto resize = std::exchange(stripResize, std::nullopt);
+    if (!resize)
+        return;
+    if (resize->moved)
+        callStripResize(resize->key, 0, "cancel");
+    setHoverCursor("");
+}
+
+bool trackStripResize(const Vector2D& position, bool finish = false) {
+    if (!stripResize)
+        return false;
+    const auto resize = *stripResize;
+    const auto strip = strips.find(resize.key);
+    if (!menuInputAvailable() || visibleStripKey(resize.monitor.lock()) != resize.key ||
+        strip == strips.end() || strip->second.edge != resize.edge ||
+        (strip->second.collapse && strip->second.cards.empty())) {
+        cancelStripResize();
+        return true;
+    }
+    const bool horizontal = horizontalStrip(resize.edge);
+    const auto delta = horizontal ? position.y - resize.origin.y : position.x - resize.origin.x;
+    const bool moved = resize.moved || std::abs(delta) >= 2;
+    if (finish)
+        stripResize.reset();
+    else
+        stripResize->moved = moved;
+    if (moved) {
+        const auto direction = resize.edge == "left" || resize.edge == "top" ? 1 : -1;
+        callStripResize(resize.key, std::max(1.0, resize.thickness + delta * direction), finish ? "finish" : "move");
+    }
+    if (finish)
+        setHoverCursor("");
+    return true;
 }
 
 CBox menuRowBox(const ShelfMenu::Panel& panel, size_t index) {
@@ -748,7 +838,7 @@ void menuKeyboard(const IKeyboard::SKeyEvent& event, Event::SCallbackInfo& info)
     }
 
     validateMenu();
-    if (!shelfMenu || info.cancelled)
+    if ((!shelfMenu && !stripResize) || info.cancelled)
         return;
 
     const auto active = g_pSeatManager->m_keyboard.lock();
@@ -762,6 +852,15 @@ void menuKeyboard(const IKeyboard::SKeyEvent& event, Event::SCallbackInfo& info)
         return;
 
     const auto symbol = xkb_state_key_get_one_sym(keyboard->m_xkbState, event.keycode + 8);
+    if (stripResize) {
+        if (symbol == XKB_KEY_Escape) {
+            menuKeys.emplace_back(keyboard, event.keycode);
+            info.cancelled = true;
+            cancelStripResize();
+            g_pInputManager->refocusPointer();
+        }
+        return;
+    }
     switch (symbol) {
         case XKB_KEY_Shift_L:
         case XKB_KEY_Shift_R:
@@ -1061,6 +1160,8 @@ void cancelUnavailableGesture() {
 
 void workspaceVisibilityChanged() {
     validateMenu();
+    if (stripResize && visibleStripKey(stripResize->monitor.lock()) != stripResize->key)
+        cancelStripResize();
     cancelUnavailableGesture();
     setCardHover(false);
 }
@@ -1340,6 +1441,18 @@ void beginDragTarget(Layout::CLayoutManager* layout, SP<Layout::ITarget> target,
 
 void pointerButton(const IPointer::SButtonEvent& event, Event::SCallbackInfo& info) {
     const auto position = g_pInputManager->getMouseCoordsInternal();
+    if (event.button == BTN_LEFT && event.state == WL_POINTER_BUTTON_STATE_RELEASED && stripResizeRelease) {
+        stripResizeRelease = false;
+        trackStripResize(position, true);
+        g_pInputManager->refocusPointer();
+        info.cancelled = true;
+        return;
+    }
+    if (stripResize && event.state == WL_POINTER_BUTTON_STATE_PRESSED) {
+        menuButtons.insert(event.button);
+        info.cancelled = true;
+        return;
+    }
     if (menuPointer(event, position, info) || (event.button != BTN_LEFT && event.button != BTN_RIGHT))
         return;
 
@@ -1380,6 +1493,18 @@ void pointerButton(const IPointer::SButtonEvent& event, Event::SCallbackInfo& in
     const auto strip = strips.find(key);
     if (strip != strips.end() && menuInputAvailable() && !(window && window->isFloating())) {
         const auto card = stripCardAt(strip->second, position);
+        if (event.button == BTN_LEFT && !menuModifiers() && !g_pInputManager->hasHeldButtons() &&
+            stripResizeHit(strip->second, position)) {
+            const auto& edge = strip->second.edge;
+            const auto& box = strip->second.box;
+            const bool horizontal = horizontalStrip(edge);
+            stripResize = StripResize{monitor, key, edge, position, horizontal ? box.h : box.w};
+            stripResizeRelease = true;
+            setHoverCursor(horizontal ? "ns-resize" : "ew-resize");
+            g_pSeatManager->setPointerFocus(nullptr, {});
+            info.cancelled = true;
+            return;
+        }
         if (event.button == BTN_RIGHT && !menuModifiers() && !g_pInputManager->hasHeldButtons() &&
             (card || strip->second.box.containsPoint(position))) {
             const auto members = card ? card->members : std::vector<ShelfMenu::Member>{};
@@ -1583,6 +1708,7 @@ int setStrip(lua_State* lua) {
     if (hintsHeld && previous != strips.end())
         g_pHyprRenderer->damageBox(previous->second.box);
     if (!edgeText) {
+        if (stripResize && stripResize->key == key) cancelStripResize();
         strips.erase(key);
         validateMenu();
         return 0;
@@ -1593,7 +1719,7 @@ int setStrip(lua_State* lua) {
     if (!bounds || !lua_istable(lua, 4))
         return 0;
 
-    ShelfMenu::Strip strip{edge, *bounds, {}};
+    ShelfMenu::Strip strip{edge, *bounds, {}, lua_toboolean(lua, 5) != 0};
     for (size_t index = 1, count = lua_rawlen(lua, 4); index <= count; ++index) {
         lua_rawgeti(lua, 4, index);
         if (const auto box = readBoxTable(lua, -1)) {
@@ -1943,6 +2069,10 @@ constexpr std::pair<const char*, PLUGIN_LUA_FN> luaBindings[]{
     {"clear", luaClear},
     {"loaded", luaLoaded},
     {"save_edge", saveStripEdge},
+    {"save_strip_preference", saveStripPreference},
+    {"position", [](lua_State* lua) { return shelfAction(lua, "position", lua_gettop(lua) > 0); }},
+    {"strip_size", [](lua_State* lua) { return shelfAction(lua, "strip_size", lua_gettop(lua) > 0); }},
+    {"collapse_empty", [](lua_State* lua) { return shelfAction(lua, "collapse_empty", lua_gettop(lua) > 0); }},
     {"save_profile_state", saveProfileState},
     {"profile", [](lua_State* lua) { return shelfAction(lua, "profile", lua_gettop(lua) > 0); }},
     {"show", [](lua_State* lua) { return shelfAction(lua, "show", lua_gettop(lua) > 0); }},
@@ -2069,7 +2199,9 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE pluginHandle) {
         validateMenu();
         if (shelfMenu && monitorAt(position) != shelfMenu->monitor.lock())
             dismissMenu();
-        if (shelfMenu && !info.cancelled) {
+        if (!info.cancelled && trackStripResize(position))
+            info.cancelled = true;
+        else if (shelfMenu && !info.cancelled) {
             hoverMenu(position);
             info.cancelled = true;
         } else if (!info.cancelled)
@@ -2078,13 +2210,18 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE pluginHandle) {
     menuKey = Event::bus()->m_events.input.keyboard.key.listen(menuKeyboard);
     menuAxis = Event::bus()->m_events.input.mouse.axis.listen([](const IPointer::SAxisEvent&, Event::SCallbackInfo& info) {
         validateMenu();
-        info.cancelled |= shelfMenu.has_value();
+        info.cancelled |= shelfMenu.has_value() || stripResize.has_value();
     });
     menuMonitorRemoved = Event::bus()->m_events.monitor.preRemoved.listen([](PHLMONITOR monitor) {
+        if (stripResize && stripResize->monitor.lock() == monitor)
+            cancelStripResize();
         if (shelfMenu && shelfMenu->monitor.lock() == monitor)
             dismissMenu();
     });
-    menuMonitorLayout = Event::bus()->m_events.monitor.layoutChanged.listen(dismissMenu);
+    menuMonitorLayout = Event::bus()->m_events.monitor.layoutChanged.listen([] {
+        dismissMenu();
+        cancelStripResize();
+    });
     menuMonitorFocused = Event::bus()->m_events.monitor.focused.listen([](PHLMONITOR monitor) {
         if (cardShortcutsHeld())
             damageCardShortcuts();
@@ -2115,12 +2252,14 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE pluginHandle) {
         dismissMenu();
         if (cardShortcutsHeld())
             damageCardShortcuts();
+        cancelStripResize();
         strips.clear();
         ShelfLabels::clear();
         cancelGesture();
     });
     lockScreen = g_pSessionLockManager->m_events.lock.listen([] {
         dismissMenu();
+        cancelStripResize();
         cancelGesture();
     });
     workspaceChanged = Event::bus()->m_events.workspace.active.listen([](PHLWORKSPACE) { workspaceVisibilityChanged(); });
@@ -2152,6 +2291,8 @@ APICALL EXPORT void PLUGIN_EXIT() {
     dismissMenu();
     if (cardShortcutsHeld())
         damageCardShortcuts();
+    cancelStripResize();
+    setHoverCursor("");
     strips.clear();
     ShelfLabels::clear();
     cancelGesture();

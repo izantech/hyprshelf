@@ -51,15 +51,31 @@ end
 
 local edges = { left = true, right = true, top = true, bottom = true }
 
-local function saved_edge(key)
-    if not directory then return "left" end
-    local encoded = hex(key)
-    encoded = encoded:gsub(string.rep(".", 120), "%0/")
-    local file = io.open(directory .. "/" .. encoded .. ".edge", "r")
-    if not file then return "left" end
-    local edge = file:read(7)
+local function preference_path(key, suffix)
+    return hex(key):gsub(string.rep(".", 120), "%0/") .. suffix
+end
+
+local function read_preference(key, suffix)
+    if not directory then return end
+    local file = io.open(directory .. "/" .. preference_path(key, suffix), "r")
+    if not file then return end
+    local value = file:read(48)
     file:close()
+    return value
+end
+
+local function saved_edge(key)
+    local edge = read_preference(key, ".edge")
     return edges[edge] and edge or "left"
+end
+
+local function valid_size(size)
+    return type(size) == "number" and size > 0 and size < math.huge
+end
+
+local function saved_strip_options(key)
+    local size = tonumber(read_preference(key, ".size") or "")
+    return { size = valid_size(size) and size or nil, collapse = read_preference(key, ".collapse") == "1" }
 end
 
 local function get_entry(workspace)
@@ -88,6 +104,16 @@ end
 local function renderer()
     local plugin = hl.plugin and hl.plugin.hyprshelf
     if plugin and plugin.loaded then return plugin end
+end
+
+local write_state
+
+local function save_strip_preference(entry, suffix, value)
+    local plugin = renderer()
+    if plugin and plugin.save_strip_preference then
+        return plugin.save_strip_preference(entry.key, suffix, value)
+    end
+    return write_state(preference_path(entry.key, "." .. suffix), value)
 end
 
 local function same_box(first, second)
@@ -212,13 +238,27 @@ local function publish_cards(entry, plugin, state, slots, strip, projected)
         cards[index], labels[index] = item, caption
     end
     plugin.labels(entry.key, labels, projected)
-    if strip then plugin.strip(entry.key, entry.edge, strip, cards) end
+    if strip then
+        local collapsed = #cards == 0 and entry.strip_options.collapse
+        if collapsed then
+            local hidden = { x = strip.x, y = strip.y, w = strip.w, h = strip.h }
+            if entry.edge == "left" or entry.edge == "right" then
+                hidden.w = math.min(6, entry.area.w)
+                if entry.edge == "right" then hidden.x = hidden.x - hidden.w end
+            else
+                hidden.h = math.min(6, entry.area.h)
+                if entry.edge == "bottom" then hidden.y = hidden.y - hidden.h end
+            end
+            strip = hidden
+        end
+        plugin.strip(entry.key, entry.edge, strip, cards, entry.strip_options.collapse)
+    end
 end
 
 local function empty_strip(entry, area)
     if not area then return end
     entry.area = area
-    entry.stage_area, entry.slots, entry.strip = model.geometry(area, 0, entry.edge)
+    entry.stage_area, entry.slots, entry.strip = model.geometry(area, 0, entry.edge, nil, entry.strip_options)
     publish_cards(entry, renderer(), entry.state, entry.slots, entry.strip)
 end
 
@@ -290,7 +330,7 @@ local layout = {
         local area = ctx.area
         local plugin = renderer()
         local rows = plugin and plugin.labels and model.label_rows(entry.state) or 0
-        local stage, cards, strip = model.geometry(area, #entry.state.cards, entry.edge, rows)
+        local stage, cards, strip = model.geometry(area, #entry.state.cards, entry.edge, rows, entry.strip_options)
         local native = plugin ~= nil
         entry.context = not native and ctx or nil
         local stage_boxes = model.placements(entry.state.stage, stage)
@@ -501,14 +541,71 @@ local function card_at_pointer(entry)
     end
 end
 
+local function refresh_strip(entry)
+    if not entry.state.stage then
+        empty_strip(entry, entry.area)
+    else
+        entry.refreshing = true
+        local plugin = renderer()
+        local stage = entry.windows[entry.state.stage.focus]
+        if plugin and plugin.refresh_window and is_eligible(stage) then
+            plugin.refresh_window(stage.address)
+        elseif visible_workspace(hl.get_active_monitor()) == entry.workspace then
+            hl.dispatch(hl.dsp.layout(refresh_message))
+        end
+        entry.refreshing = nil
+    end
+    return true
+end
+
 local function change_edge(entry, edge)
     if not edges[edge] then return false end
     if entry.edge == edge then return true end
     local plugin = renderer()
     if plugin and plugin.save_edge then plugin.save_edge(entry.key, edge) end
     entry.edge = edge
-    if not entry.state.stage then empty_strip(entry, entry.area) end
-    return refresh(entry, true)
+    return refresh_strip(entry)
+end
+
+function Shelf.strip_size(size)
+    local entry = visible_entry(hl.get_active_monitor())
+    if not entry or (size ~= nil and not valid_size(size)) then return false end
+    if not save_strip_preference(entry, "size", size and tostring(size) or "auto") then return false end
+    entry.strip_options.size = size
+    return refresh_strip(entry)
+end
+
+local function set_collapse(entry, collapse)
+    if not save_strip_preference(entry, "collapse", collapse and "1" or "0") then return false end
+    entry.strip_options.collapse = collapse
+    return refresh_strip(entry)
+end
+
+function Shelf.collapse_empty(collapse)
+    local entry = visible_entry(hl.get_active_monitor())
+    if not entry or type(collapse) ~= "boolean" then return false end
+    return set_collapse(entry, collapse)
+end
+
+function Shelf.resize_strip(key, size, phase)
+    local entry = enabled[key]
+    if not entry then return end
+    if phase == "cancel" then
+        if not entry.resizing then return end
+        entry.strip_options.size = entry.resizing.size
+        entry.resizing = nil
+        return refresh_strip(entry)
+    end
+    if visible_entry(entry.workspace.monitor) ~= entry or not entry.area or not valid_size(size) then return end
+    if not entry.resizing then entry.resizing = { size = entry.strip_options.size } end
+    size = model.strip_thickness(entry.area, entry.edge, size)
+    if phase == "finish" then
+        if not save_strip_preference(entry, "size", tostring(size)) then size = entry.resizing.size end
+        entry.resizing = nil
+    end
+    if entry.strip_options.size == size then return true end
+    entry.strip_options.size = size
+    return refresh_strip(entry)
 end
 
 function Shelf.position(edge)
@@ -519,6 +616,7 @@ end
 function Shelf.menu_action(key, action, ids, argument)
     local entry = enabled[key]
     if not entry or visible_entry(entry.workspace.monitor) ~= entry then return end
+    if action == "collapse" then return set_collapse(entry, not entry.strip_options.collapse) end
     if #ids == 0 then
         if action == "position" then change_edge(entry, argument) end
         return
@@ -645,7 +743,7 @@ function Shelf.pointer_motion(address, x, y, _, button)
         hide_drop_preview(press)
         return
     end
-    local plan = model.drop_target(entry.state, id, x, y, entry.area, entry.stage_area, entry.slots, entry.edge)
+    local plan = model.drop_target(entry.state, id, x, y, entry.area, entry.stage_area, entry.slots, entry.edge, entry.strip_options)
     if not plan then
         hide_drop_preview(press)
         return
@@ -656,7 +754,7 @@ function Shelf.pointer_motion(address, x, y, _, button)
         return
     end
     local projected, stage, cards, target, vacancy = model.project_drop(
-        entry.state, id, entry.area, entry.stage_area, entry.slots, plan, entry.edge, plugin.labels ~= nil)
+        entry.state, id, entry.area, entry.stage_area, entry.slots, plan, entry.edge, plugin.labels ~= nil, entry.strip_options)
     publish_cards(entry, plugin, projected, cards, nil, true)
     local dragged_members = plan.source and entry.state.cards[plan.source].members or { id }
     local preview = { moved = {}, dragged = id, active = hl.get_active_window(), rows = {}, targets = {} }
@@ -726,7 +824,7 @@ function Shelf.pointer_button(address, pressed, x, y, modifiers, moved, button)
         changed = moved and model.record(state, model.resize_stage, id, entry.stage_area, x - press.x, y - press.y,
             press.edge_x, press.edge_y)
     elseif moved then
-        changed = model.record(state, model.drop, id, x, y, entry.area, entry.stage_area, entry.slots, entry.edge)
+        changed = model.record(state, model.drop, id, x, y, entry.area, entry.stage_area, entry.slots, entry.edge, entry.strip_options)
     elseif press.ctrl then
         changed = model.record(state, model.join, id, entry.stage_area)
     elseif model.is_card(state, id) then
@@ -817,6 +915,7 @@ local function enable(workspace)
     entry = {
         key = key,
         edge = saved_edge(key),
+        strip_options = saved_strip_options(key),
         workspace = workspace,
         previous_layout = previous_layout,
         initial_focus = is_eligible(active) and active.workspace == workspace and active.stable_id or nil,
@@ -841,14 +940,12 @@ local function shell_quote(value)
     return "'" .. value:gsub("'", "'\\''") .. "'"
 end
 
-local function write_state(filename, data)
+function write_state(filename, data)
     if not directory then return false end
     local state_file = directory .. "/" .. filename
-    local plugin = renderer()
-    if plugin and plugin.save_profile_state then return plugin.save_profile_state(filename, data) end
-
-    local pipe = io.popen("mkdir -p -- " .. shell_quote(directory)
-        .. " && mktemp -- " .. shell_quote(directory .. "/.enabled-XXXXXX"))
+    local parent = state_file:match("^(.+)/")
+    local pipe = io.popen("mkdir -p -- " .. shell_quote(parent)
+        .. " && mktemp -- " .. shell_quote(parent .. "/.preference-XXXXXX"))
     if not pipe then return false end
     local temporary = pipe:read("*l")
     pipe:close()
@@ -861,7 +958,11 @@ local function write_state(filename, data)
     return false
 end
 
-local profile = profiles.open(directory, write_state, hex)
+local profile = profiles.open(directory, function(filename, data)
+    local plugin = renderer()
+    if plugin and plugin.save_profile_state then return plugin.save_profile_state(filename, data) end
+    return write_state(filename, data)
+end, hex)
 
 local function restore()
     if not next(profile.keys) then return end

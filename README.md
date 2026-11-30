@@ -7,7 +7,7 @@
 
 HyprShelf is based on [Omarchy Stage](https://github.com/olivoil/omarchy-stage). It gives a Hyprland workspace a stage for the windows you are using and a shelf of smaller cards along one edge. Click a card to bring its windows on stage together. The windows you were using take its place, so the other cards stay where you left them.
 
-Turn Shelf on independently in each workspace. The strip stays reserved while Shelf is on, even with a single window. Toggle it off to return to the previous layout. Hyprland rebuilds that layout's tile tree.
+Turn Shelf on independently in each workspace. By default, the strip stays reserved while Shelf is on, even with a single window. Toggle it off to return to the previous layout. Hyprland rebuilds that layout's tile tree.
 
 ## Supported versions
 
@@ -30,7 +30,7 @@ Bind the workspace toggle in your Hyprland Lua configuration.
 hl.bind("CTRL + ALT + S", function() hl.plugin.hyprshelf.toggle() end)
 ```
 
-Right-click a card or the empty strip to choose an edge for that workspace. The menu also lets you show, join, separate or close card windows. Labels identify each application and distinguish windows in a group.
+Drag the boundary between the strip and stage to resize the strip. Right-click a card or the strip to move it to another edge or hide it when there are no cards. The menu also lets you show, join, separate or close card windows. Labels identify each application and distinguish windows in a group.
 
 See [setup and controls](docs/setup.md) for build dependencies, startup and the other bindings.
 

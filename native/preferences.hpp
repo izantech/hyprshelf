@@ -53,7 +53,7 @@ inline bool savePreference(const std::filesystem::path& dir, const std::string& 
     return true;
 }
 
-inline const char* writeStripEdge(std::string_view key, std::string_view edge) {
+inline const char* writeStripPreference(std::string_view key, std::string_view suffix, std::string_view data) {
     auto dir = stateDirectory();
     if (dir.empty())
         return "unable to locate the state directory";
@@ -67,7 +67,7 @@ inline const char* writeStripEdge(std::string_view key, std::string_view edge) {
             filename.clear();
         }
     }
-    return savePreference(dir, filename + ".edge", edge) ? nullptr : "unable to save the strip preference";
+    return savePreference(dir, filename + "." + std::string{suffix}, data) ? nullptr : "unable to save the strip preference";
 }
 
 inline int saveStripEdge(lua_State* lua) {
@@ -75,9 +75,18 @@ inline int saveStripEdge(lua_State* lua) {
     const std::string_view edge = luaL_checkstring(lua, 2);
     if (edge != "left" && edge != "right" && edge != "top" && edge != "bottom")
         return luaL_error(lua, "invalid strip edge");
-    if (const char* failure = writeStripEdge(key, edge))
+    if (const char* failure = writeStripPreference(key, "edge", edge))
         return luaL_error(lua, "%s", failure);
     return 0;
+}
+
+inline int saveStripPreference(lua_State* lua) {
+    const std::string_view key = luaL_checkstring(lua, 1);
+    const std::string_view suffix = luaL_checkstring(lua, 2);
+    const std::string_view data = luaL_checkstring(lua, 3);
+    const bool valid = suffix == "size" || (suffix == "collapse" && (data == "0" || data == "1"));
+    lua_pushboolean(lua, valid && !writeStripPreference(key, suffix, data));
+    return 1;
 }
 
 inline int saveProfileState(lua_State* lua) {
