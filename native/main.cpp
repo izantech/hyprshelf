@@ -47,7 +47,7 @@
 #include <hyprland/src/state/WorkspaceState.hpp>
 
 #include "preferences.hpp"
-#include "labels.hpp"
+#include "shelf.hpp"
 #include <lua.hpp>
 #include <linux/input-event-codes.h>
 
@@ -60,7 +60,19 @@
 #include "labels.hpp"
 #include "menu.hpp"
 
+Render::CRenderPass& Shelf::renderPass(const Event::SRenderStageEvent& event) {
+    auto& context = event.context->get();
+    return context.m_currentPass ? *context.m_currentPass : context.m_pass;
+}
+
+bool Shelf::enabled(const PHLWORKSPACE& workspace) {
+    const auto space = workspace->space();
+    return space && space->algorithm() &&
+        Layout::Supplementary::algoMatcher()->getNameForTiledAlgo(space->algorithm()->tiledAlgo().get()) == "lua:hyprshelf";
+}
+
 namespace {
+using Shelf::addressOf;
 using Desktop::View::CWaylandBackend;
 using Desktop::View::CWindow;
 using Desktop::View::CWLSurface;
@@ -182,10 +194,6 @@ CFunctionHook* pointerMotionHook = nullptr;
 CFunctionHook* beginDragHook = nullptr;
 CFunctionHook* keyboardModHook = nullptr;
 
-uintptr_t addressOf(const CWindow* window) {
-    return reinterpret_cast<uintptr_t>(window);
-}
-
 const Role* getRole(const CWindow* window) {
     if (!window)
         return nullptr;
@@ -198,12 +206,7 @@ const Role* getRole(const CWindow* window) {
         window->backend().parent() || Fullscreen::controller()->hasFullscreen(window->m_workspace))
         return nullptr;
 
-    const auto space = window->m_workspace->space();
-    if (!space || !space->algorithm() ||
-        Layout::Supplementary::algoMatcher()->getNameForTiledAlgo(space->algorithm()->tiledAlgo().get()) != "lua:hyprshelf")
-        return nullptr;
-
-    return &role->second;
+    return Shelf::enabled(window->m_workspace) ? &role->second : nullptr;
 }
 
 std::optional<Vector2D> previewSize(const CWindow* window) {
@@ -948,8 +951,7 @@ CBox monitorPixels(const Event::SRenderStageEvent& event, const CBox& box) {
 }
 
 CBox drawRoundedBox(const Event::SRenderStageEvent& event, const CBox& box, const CHyprColor& color, double radius) {
-    auto& context = event.context->get();
-    auto& pass = context.m_currentPass ? *context.m_currentPass : context.m_pass;
+    auto& pass = Shelf::renderPass(event);
     CRectPassElement::SRectData data;
     data.box = monitorPixels(event, box);
     data.color = color;
@@ -1171,8 +1173,7 @@ void drawDragVisuals(const Event::SRenderStageEvent& event) {
     if (!gestureAvailable())
         return;
 
-    auto& ctx = event.context->get();
-    auto& pass = ctx.m_currentPass ? *ctx.m_currentPass : ctx.m_pass;
+    auto& pass = Shelf::renderPass(event);
     const CBox bounds{event.monitor->m_position, event.monitor->m_size};
     const auto scale = event.monitor->m_scale;
     const auto pixels = [&](const CBox& rect) { return rect.copy().translate(-bounds.pos()).scale(scale).round(); };

@@ -21,6 +21,7 @@ namespace ShelfLabels {
     void render(const Event::SRenderStageEvent& event);
 
     std::string displayName(const PHLWINDOW& window);
+    bool drawIcon(const Event::SRenderStageEvent& event, const PHLWINDOW& window, const CBox& pixelBox);
     void drawText(const Event::SRenderStageEvent& event, const CBox& pixelBox, const std::string& text,
                   const CHyprColor& color, double logicalSize, bool bold = false, bool centered = false);
 }
