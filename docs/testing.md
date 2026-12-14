@@ -41,7 +41,7 @@ Run [overview.py](../tests/overview.py) at scales 1 and 1.6. It uses the package
 
 Check these cases separately in a nested session with the [overview binding](setup.md#overview).
 
-- Run a top status bar. Open overview, click a space under the usual bar area and confirm the workspace changes. Close overview and check that the bar accepts input again.
+- Run a top status bar 80 logical pixels tall. Open overview, click a space tile at about y=60 within the overlap and confirm the workspace changes. Close overview and check that the bar accepts input again.
 - Create an empty space, leave it and select it again. Drop a window on **New Space** and verify that the window moves while the original space stays selected.
 
 ## After a Hyprland upgrade
