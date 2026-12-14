@@ -2329,7 +2329,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE pluginHandle) {
     specialChanged = Event::bus()->m_events.workspace.specialActive.listen([](PHLWORKSPACE, PHLMONITOR) { workspaceVisibilityChanged(); });
     initializeAfterReload = Event::bus()->m_events.config.reloaded.listen(scheduleInitialization);
     scheduleInitialization();
-    return {"hyprshelf", "Full-size Wayland previews for HyprShelf", "izantech", "0.1"};
+    return {"hyprshelf", "Full-size Wayland previews for HyprShelf", "izantech", "0.2.0"};
 }
 
 APICALL EXPORT void PLUGIN_EXIT() {
