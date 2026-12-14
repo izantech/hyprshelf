@@ -47,6 +47,7 @@
 #include <hyprland/src/state/WorkspaceState.hpp>
 
 #include "preferences.hpp"
+#include "overview.hpp"
 #include "shelf.hpp"
 #include <lua.hpp>
 #include <linux/input-event-codes.h>
@@ -2146,6 +2147,10 @@ void removeHooks() {
     }
 }
 } // namespace
+
+void Overview::toggleShelf() {
+    callShelfCallback("toggle", [](lua_State*) { return 0; });
+}
 
 APICALL EXPORT std::string PLUGIN_API_VERSION() {
     return HYPRLAND_API_VERSION;
