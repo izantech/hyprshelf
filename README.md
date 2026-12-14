@@ -13,8 +13,8 @@ Turn Shelf on independently in each workspace. By default, the strip stays reser
 
 | HyprShelf | Hyprland | Availability |
 | --- | --- | --- |
-| v0.1.0 | 0.57.2 (`11cbc6c`) | Current HyprPM release |
-| v0.2.0 (in development) | 0.57.2 (`11cbc6c`) | [Build from this checkout](docs/setup.md#build-from-a-checkout) |
+| v0.2.0 | 0.57.2 (`11cbc6c`) | Current HyprPM release |
+| v0.1.0 | 0.57.2 (`11cbc6c`) | [Previous release](https://github.com/izantech/hyprshelf/releases/tag/v0.1.0) |
 
 ## Install with HyprPM
 
@@ -25,31 +25,24 @@ hyprpm enable hyprshelf
 hyprpm reload
 ```
 
-Bind the workspace toggle in your Hyprland Lua configuration.
+Already using HyprShelf? Run `hyprpm update` and restart Hyprland to load v0.2.0.
+
+Bind the workspace toggle and overview in your Hyprland Lua configuration. Replace any previous overview binding on the same key.
 
 ```lua
 hl.bind("CTRL + ALT + S", function() hl.plugin.hyprshelf.toggle() end)
-```
-
-Right-click a card or the empty strip to choose an edge for that workspace. The menu also lets you show, join, separate or close card windows. Labels identify each application and distinguish windows in a group.
-
-See [setup and controls](docs/setup.md) for build dependencies, startup and the other bindings.
-
-## Coming in v0.2.0
-
-This checkout adds [undo](docs/setup.md#undo-a-layout-change), numbered card shortcuts, a resizable strip that can collapse when empty, and a native workspace overview. HyprPM still installs v0.1.0 for the supported Hyprland revision.
-
-### Workspace overview
-
-The native plugin can show the focused monitor’s workspaces above a live grid of windows. Click a preview to focus it, drag it to another workspace or drop it on **New Space**. Your Hyprland workspace shortcuts keep working while the grid is open.
-
-![Overview with two workspaces, two window previews, Shelf, New Space and Aux](docs/media/overview.png)
-
-To try overview before release, [build the native plugin](docs/setup.md#build-from-a-checkout) and choose a shortcut in your Hyprland Lua configuration, for example **F3**.
-
-```lua
 hl.bind("F3", function() hl.plugin.hyprshelf.overview() end)
 ```
+
+Drag the strip boundary to resize it. Right-click a card or the strip to change edges or hide the strip when empty. The menu also lets you show, join, separate or close card windows. Labels identify each application and distinguish windows in a group.
+
+See [setup and controls](docs/setup.md) for build dependencies, startup, numbered card shortcuts and [undo](docs/setup.md#undo-a-layout-change).
+
+## Workspace overview
+
+Press **F3** to see the focused monitor’s workspaces above a live grid of windows. Click a preview to focus it, drag it to another workspace or drop it on **New Space**. Your Hyprland workspace shortcuts keep working while the grid is open.
+
+![Overview with two workspaces, two window previews, Shelf, New Space and Aux](docs/media/overview.png)
 
 [Overview controls and workspace numbering](docs/setup.md#overview)
 

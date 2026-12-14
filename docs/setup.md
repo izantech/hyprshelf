@@ -1,7 +1,5 @@
 # Setup and controls
 
-This guide covers the current checkout. For Hyprland `11cbc6c`, [HyprPM](../hyprpm.toml) currently installs HyprShelf **v0.1.0**. See the [v0.1.0 setup guide](https://github.com/izantech/hyprshelf/blob/v0.1.0/docs/setup.md) for the controls in that release. Overview, undo, numbered card shortcuts, strip resizing and automatic collapse are planned for **v0.2.0**.
-
 ## Install with HyprPM
 
 HyprShelf targets **Hyprland 0.57.2**, revision `11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947`. Install the HyprPM build dependencies, GCC 15 or newer, make, pkg-config, the development files for Lua 5.5, libeis, GTK 3 and GIO (including gio-unix). HyprPM prepares matching Hyprland headers and may prompt for administrator authentication when installing headers or updating its cache. [HyprPM documentation](https://wiki.hypr.land/Hyprland-Plugins/Using-Plugins/)
@@ -13,16 +11,23 @@ hyprpm enable hyprshelf
 hyprpm reload
 ```
 
-Add these bindings to your Hyprland Lua configuration. The callbacks look up the plugin when a binding is triggered so they can be registered before HyprPM loads it.
+Add these bindings to your Hyprland Lua configuration. Replace any existing **F3** binding or choose another key for [overview](#overview). The callbacks look up the plugin when a binding is triggered so they can be registered before HyprPM loads it.
 
 ```lua
 hl.bind("CTRL + ALT + S", function() hl.plugin.hyprshelf.toggle() end)
+hl.bind("F3", function() hl.plugin.hyprshelf.overview() end)
 hl.bind("CTRL + mouse:272", function() hl.plugin.hyprshelf.join() end, { non_consuming = true })
 hl.bind("CTRL + ALT + G", function() hl.plugin.hyprshelf.split() end)
 hl.bind("CTRL + ALT + H", function() hl.plugin.hyprshelf.shelve() end)
+hl.bind("CTRL + ALT + Z", function() hl.plugin.hyprshelf.undo() end)
+for index = 1, 9 do
+    hl.bind("SUPER + ALT + " .. index, function() hl.plugin.hyprshelf.activate(index) end)
+end
 ```
 
 Toggle Shelf on the current workspace, including a visible special workspace. Joining or splitting acts on the card under the pointer. Shelving acts on the focused stage member. Newly opened tiled windows take the stage. Floating and pinned windows retain their normal behavior.
+
+**Super+Alt+1–9** brings the corresponding card to the stage and focuses its last active window. Numbering starts at 1 from the top of a vertical strip or from the left of a horizontal strip. Each group counts as one card. The native plugin shows the numbers on the active monitor while both modifiers are held.
 
 If your configuration already runs `hyprpm reload` at startup, it will load HyprShelf along with your other enabled plugins. Otherwise, add this hook.
 
@@ -53,17 +58,6 @@ hl.plugin.load("/absolute/path/to/hyprshelf/native/hyprshelf.so")
 ```
 
 Use only one plugin loader per session. In a separate test configuration, skip the HyprPM startup hook when loading the local library directly.
-
-The development build also supports these bindings.
-
-```lua
-hl.bind("CTRL + ALT + Z", function() hl.plugin.hyprshelf.undo() end)
-for index = 1, 9 do
-    hl.bind("SUPER + ALT + " .. index, function() hl.plugin.hyprshelf.activate(index) end)
-end
-```
-
-**Super+Alt+1–9** brings the corresponding card to the stage and focuses its last active window. Numbering starts at 1 from the top of a vertical strip or from the left of a horizontal strip. Each group counts as one card. The native plugin shows the numbers on the active monitor while both modifiers are held.
 
 To try [overview](#overview) with **F3** in the demo, add `HYPRSHELF_PREVIEWS=1` to the environment of the [nested launch command](../README.md#try-the-demo).
 
@@ -180,13 +174,7 @@ A single window shows its application icon and name, with its title underneath w
 
 ## Overview
 
-Overview is planned for **v0.2.0**. To use it now, [build the native plugin from this checkout](#build-from-a-checkout). The Lua-only layout and the current HyprPM release lack the overview action.
-
-Bind the toggle to a key of your choice. If you already use **F3** for Hyprexpo, replace that binding. HyprShelf draws its own overview and has no Hyprexpo dependency.
-
-```lua
-hl.bind("F3", function() hl.plugin.hyprshelf.overview() end)
-```
+Overview requires the native plugin from [HyprPM](#install-with-hyprpm) or a [local build](#build-from-a-checkout). It is available starting with v0.2.0. If you used Hyprexpo, replace its toggle binding with `hl.plugin.hyprshelf.overview()`. The Lua-only layout has no overview action.
 
 Open overview on the focused monitor. The bar lists that monitor’s workspaces. The grid shows windows on the current workspace, including parked Shelf windows and floating windows. Pinned windows appear on every space on the monitor and count toward each total. Overview also works when Shelf is off or a window is fullscreen.
 

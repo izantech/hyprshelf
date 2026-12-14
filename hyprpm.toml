@@ -2,11 +2,11 @@
 name = "hyprshelf"
 authors = ["izantech"]
 commit_pins = [
-    ["11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947", "8522dd332d90ce9e5aca55fc2c239191617d4a53"],
+    ["11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947", "3b6264523e7a35fc38bd3e74e3c31aaa97e5ac93"],
 ]
 
 [hyprshelf]
-description = "Per-workspace stage and shelf with live Wayland previews"
+description = "Per-workspace stage, shelf and overview with live Wayland previews"
 authors = ["izantech"]
 build = ["make -C native"]
 output = "native/hyprshelf.so"
