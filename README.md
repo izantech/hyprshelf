@@ -9,11 +9,12 @@ HyprShelf is based on [Omarchy Stage](https://github.com/olivoil/omarchy-stage).
 
 Turn Shelf on independently in each workspace. By default, the strip stays reserved while Shelf is on, even with a single window. Toggle it off to return to the previous layout. Hyprland rebuilds that layout's tile tree.
 
-## Supported versions
+## Versions and compatibility
 
-| HyprShelf | Hyprland |
-| --- | --- |
-| v0.1.0 | 0.57.2 (`11cbc6c`) |
+| HyprShelf | Hyprland | Availability |
+| --- | --- | --- |
+| v0.1.0 | 0.57.2 (`11cbc6c`) | Current HyprPM release |
+| v0.2.0 (in development) | 0.57.2 (`11cbc6c`) | [Build from this checkout](docs/setup.md#build-from-a-checkout) |
 
 ## Install with HyprPM
 
@@ -30,9 +31,27 @@ Bind the workspace toggle in your Hyprland Lua configuration.
 hl.bind("CTRL + ALT + S", function() hl.plugin.hyprshelf.toggle() end)
 ```
 
-Drag the boundary between the strip and stage to resize the strip. Right-click a card or the strip to move it to another edge or hide it when there are no cards. The menu also lets you show, join, separate or close card windows. Labels identify each application and distinguish windows in a group.
+Right-click a card or the empty strip to choose an edge for that workspace. The menu also lets you show, join, separate or close card windows. Labels identify each application and distinguish windows in a group.
 
 See [setup and controls](docs/setup.md) for build dependencies, startup and the other bindings.
+
+## Coming in v0.2.0
+
+This checkout adds [undo](docs/setup.md#undo-a-layout-change), numbered card shortcuts, a resizable strip that can collapse when empty, and a native workspace overview. HyprPM still installs v0.1.0 for the supported Hyprland revision.
+
+### Workspace overview
+
+The native plugin can show the focused monitor’s workspaces above a live grid of windows. Click a preview to focus it, drag it to another workspace or drop it on **New Space**. Your Hyprland workspace shortcuts keep working while the grid is open.
+
+![Overview with two workspaces, two window previews, Shelf, New Space and Aux](docs/media/overview.png)
+
+To try overview before release, [build the native plugin](docs/setup.md#build-from-a-checkout) and choose a shortcut in your Hyprland Lua configuration, for example **F3**.
+
+```lua
+hl.bind("F3", function() hl.plugin.hyprshelf.overview() end)
+```
+
+[Overview controls and workspace numbering](docs/setup.md#overview)
 
 ## Try the demo
 
@@ -48,6 +67,7 @@ Three terminals open. Focus A and press **Ctrl+Alt+S**. Click B, then C. Each cl
 
 | In the example | Action |
 | --- | --- |
+| F3 | Toggle overview in the [native demo](docs/setup.md#build-from-a-checkout) |
 | Ctrl+Alt+S | Toggle Shelf on the current workspace |
 | Click a card | Bring its group on stage and focus the selected window |
 | Ctrl+click a card | Join its group to the windows already on stage |
