@@ -999,8 +999,8 @@ function Shelf.profile(...)
     return true
 end
 
-function Shelf.toggle()
-    local workspace = visible_workspace(hl.get_active_monitor())
+function Shelf.toggle(monitor)
+    local workspace = visible_workspace(monitor or hl.get_active_monitor())
     if not workspace or not workspace.addressable_name then return end
     local key = selector(workspace)
     local previous = profile.keys[key]

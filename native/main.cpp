@@ -6,6 +6,7 @@
 #include <hyprland/src/config/shared/workspace/WorkspaceRuleManager.hpp>
 #include <hyprland/src/config/lua/ConfigManager.hpp>
 #include <hyprland/src/config/lua/LuaCaller.hpp>
+#include <hyprland/src/config/lua/objects/LuaMonitor.hpp>
 #include <hyprland/src/desktop/state/FocusState.hpp>
 #include <hyprland/src/desktop/state/ViewState.hpp>
 #include <hyprland/src/desktop/state/WindowState.hpp>
@@ -47,7 +48,8 @@
 #include <hyprland/src/state/WorkspaceState.hpp>
 
 #include "preferences.hpp"
-#include "labels.hpp"
+#include "overview.hpp"
+#include "shelf.hpp"
 #include <lua.hpp>
 #include <linux/input-event-codes.h>
 
@@ -60,7 +62,19 @@
 #include "labels.hpp"
 #include "menu.hpp"
 
+Render::CRenderPass& Shelf::renderPass(const Event::SRenderStageEvent& event) {
+    auto& context = event.context->get();
+    return context.m_currentPass ? *context.m_currentPass : context.m_pass;
+}
+
+bool Shelf::enabled(const PHLWORKSPACE& workspace) {
+    const auto space = workspace->space();
+    return space && space->algorithm() &&
+        Layout::Supplementary::algoMatcher()->getNameForTiledAlgo(space->algorithm()->tiledAlgo().get()) == "lua:hyprshelf";
+}
+
 namespace {
+using Shelf::addressOf;
 using Desktop::View::CWaylandBackend;
 using Desktop::View::CWindow;
 using Desktop::View::CWLSurface;
@@ -168,7 +182,7 @@ UP<SEventLoopDoLaterLock> reportPending;
 UP<SEventLoopDoLaterLock> configurePending;
 std::unordered_map<uintptr_t, PHLWINDOWREF> pendingSizes;
 CHyprSignalListener buttons, motion, closeWindow, renderStage, configReload, lockScreen, workspaceChanged, specialChanged;
-CHyprSignalListener labelTitle, labelClass;
+CHyprSignalListener labelTitle, labelClass, overviewOpen, overviewMove;
 
 CFunctionHook* configureHook = nullptr;
 CFunctionHook* uvHook = nullptr;
@@ -182,10 +196,6 @@ CFunctionHook* pointerMotionHook = nullptr;
 CFunctionHook* beginDragHook = nullptr;
 CFunctionHook* keyboardModHook = nullptr;
 
-uintptr_t addressOf(const CWindow* window) {
-    return reinterpret_cast<uintptr_t>(window);
-}
-
 const Role* getRole(const CWindow* window) {
     if (!window)
         return nullptr;
@@ -198,12 +208,7 @@ const Role* getRole(const CWindow* window) {
         window->backend().parent() || Fullscreen::controller()->hasFullscreen(window->m_workspace))
         return nullptr;
 
-    const auto space = window->m_workspace->space();
-    if (!space || !space->algorithm() ||
-        Layout::Supplementary::algoMatcher()->getNameForTiledAlgo(space->algorithm()->tiledAlgo().get()) != "lua:hyprshelf")
-        return nullptr;
-
-    return &role->second;
+    return Shelf::enabled(window->m_workspace) ? &role->second : nullptr;
 }
 
 std::optional<Vector2D> previewSize(const CWindow* window) {
@@ -375,8 +380,8 @@ void renderWindow(Render::IHyprRenderer* renderer, Render::CRenderContext& conte
     original(renderer, context, window, monitor, presentation, time, decorate && !projectedBox(window.get()), mode, ignorePosition, standalone);
 }
 
-PHLWINDOW surfaceOwner(const SP<CWLSurfaceResource>& surface, bool cardsOnly) {
-    if (!surface || roles.empty())
+PHLWINDOW surfaceOwner(const SP<CWLSurfaceResource>& surface) {
+    if (!surface)
         return nullptr;
 
     const auto wl = CWLSurface::fromResource(surface);
@@ -397,13 +402,22 @@ PHLWINDOW surfaceOwner(const SP<CWLSurfaceResource>& surface, bool cardsOnly) {
                 return nullptr;
         }
     }
+    return window;
+}
+
+PHLWINDOW cardOwner(const SP<CWLSurfaceResource>& surface) {
+    if (roles.empty())
+        return nullptr;
+    const auto window = surfaceOwner(surface);
     const auto role = getRole(window.get());
-    return role && (role->card || !cardsOnly) ? window : nullptr;
+    return role && role->card ? window : nullptr;
 }
 
 using DamageSurface = void (*)(Render::IHyprRenderer*, SP<CWLSurfaceResource>, double, double, double);
 void damageSurface(Render::IHyprRenderer* renderer, SP<CWLSurfaceResource> surface, double x, double y, double scale) {
-    if (const auto window = surfaceOwner(surface, projections.empty())) {
+    const auto window = roles.empty() && !Overview::visible() ? nullptr : surfaceOwner(surface);
+    if (window) {
+        Overview::damageWindow(window);
         const auto projected = projectedBox(window.get());
         if (projected)
             renderer->damageBox(*projected);
@@ -504,7 +518,11 @@ void setCardHover(bool hovering) {
 }
 
 void setPointerFocus(CSeatManager* seat, SP<CWLSurfaceResource> surface, const Vector2D& position) {
-    const auto card = surfaceOwner(surface, true);
+    if (Overview::visible()) {
+        reinterpret_cast<SetPointerFocus>(pointerFocusHook->m_original)(seat, nullptr, position);
+        return;
+    }
+    const auto card = cardOwner(surface);
     const auto cursor = g_pInputManager->getMouseCoordsInternal();
     const auto focus = surface ? CWLSurface::fromResource(surface) : nullptr;
     const auto layer = layerOwner(surface);
@@ -524,7 +542,7 @@ void setPointerFocus(CSeatManager* seat, SP<CWLSurfaceResource> surface, const V
 
 using SendPointerMotion = void (*)(CSeatManager*, uint32_t, const Vector2D&);
 void sendPointerMotion(CSeatManager* seat, uint32_t time, const Vector2D& position) {
-    if (surfaceOwner(seat->m_state.pointerFocus.lock(), true)) {
+    if (cardOwner(seat->m_state.pointerFocus.lock())) {
         seat->setPointerFocus(nullptr, {});
         return;
     }
@@ -814,7 +832,8 @@ void activateMenuRow(ShelfMenu::Hit hit, bool keyboard = false) {
 }
 
 unsigned menuModifiers() {
-    constexpr auto modifiers = Input::HL_MODIFIER_SHIFT | Input::HL_MODIFIER_CTRL | Input::HL_MODIFIER_ALT | Input::HL_MODIFIER_META;
+    constexpr auto modifiers = Input::HL_MODIFIER_SHIFT | Input::HL_MODIFIER_CTRL | Input::HL_MODIFIER_ALT |
+        Input::HL_MODIFIER_META | Input::HL_MODIFIER_MOD3 | Input::HL_MODIFIER_MOD5;
     return static_cast<unsigned>(g_pInputManager->getModsFromAllKBs() & modifiers);
 }
 
@@ -834,7 +853,7 @@ void menuKeyboard(const IKeyboard::SKeyEvent& event, Event::SCallbackInfo& info)
     }
 
     validateMenu();
-    if ((!shelfMenu && !stripResize) || info.cancelled)
+    if ((!shelfMenu && !stripResize && !Overview::visible()) || info.cancelled)
         return;
 
     const auto active = g_pSeatManager->m_keyboard.lock();
@@ -854,6 +873,15 @@ void menuKeyboard(const IKeyboard::SKeyEvent& event, Event::SCallbackInfo& info)
             info.cancelled = true;
             cancelStripResize();
             g_pInputManager->refocusPointer();
+        }
+        return;
+    }
+    if (Overview::visible()) {
+        if (Overview::key(symbol, menuModifiers())) {
+            menuKeys.emplace_back(keyboard, event.keycode);
+            info.cancelled = true;
+            if (!Overview::visible())
+                g_pInputManager->refocusPointer();
         }
         return;
     }
@@ -948,8 +976,7 @@ CBox monitorPixels(const Event::SRenderStageEvent& event, const CBox& box) {
 }
 
 CBox drawRoundedBox(const Event::SRenderStageEvent& event, const CBox& box, const CHyprColor& color, double radius) {
-    auto& context = event.context->get();
-    auto& pass = context.m_currentPass ? *context.m_currentPass : context.m_pass;
+    auto& pass = Shelf::renderPass(event);
     CRectPassElement::SRectData data;
     data.box = monitorPixels(event, box);
     data.color = color;
@@ -1158,6 +1185,7 @@ void cancelUnavailableGesture() {
 }
 
 void workspaceVisibilityChanged() {
+    Overview::invalidate();
     validateMenu();
     if (stripResize && visibleStripKey(stripResize->monitor.lock()) != stripResize->key)
         cancelStripResize();
@@ -1171,8 +1199,7 @@ void drawDragVisuals(const Event::SRenderStageEvent& event) {
     if (!gestureAvailable())
         return;
 
-    auto& ctx = event.context->get();
-    auto& pass = ctx.m_currentPass ? *ctx.m_currentPass : ctx.m_pass;
+    auto& pass = Shelf::renderPass(event);
     const CBox bounds{event.monitor->m_position, event.monitor->m_size};
     const auto scale = event.monitor->m_scale;
     const auto pixels = [&](const CBox& rect) { return rect.copy().translate(-bounds.pos()).scale(scale).round(); };
@@ -1406,6 +1433,8 @@ void beginGesture(CWindow& window, const Role& role, uint32_t button, const Vect
 using BeginDragTarget = void (*)(Layout::CLayoutManager*, SP<Layout::ITarget>, eMouseBindMode, std::optional<Layout::eRectCorner>, bool);
 void beginDragTarget(Layout::CLayoutManager* layout, SP<Layout::ITarget> target, eMouseBindMode mode,
                      std::optional<Layout::eRectCorner> edge, bool exclusiveDeviceGrab) {
+    if (Overview::visible())
+        return;
     if (mode == MBIND_MOVE && exclusiveDeviceGrab && !edge && target) {
         const auto window = target->window();
         if (window && gesture && gesture->address == addressOf(window.get()))
@@ -1427,6 +1456,12 @@ void beginDragTarget(Layout::CLayoutManager* layout, SP<Layout::ITarget> target,
 }
 
 void pointerButton(const IPointer::SButtonEvent& event, Event::SCallbackInfo& info) {
+    if (info.cancelled)
+        return;
+    if (Overview::routeButton(event, menuModifiers())) {
+        info.cancelled = true;
+        return;
+    }
     const auto position = g_pInputManager->getMouseCoordsInternal();
     if (event.button == BTN_LEFT && event.state == WL_POINTER_BUTTON_STATE_RELEASED && stripResizeRelease) {
         stripResizeRelease = false;
@@ -2045,6 +2080,18 @@ void scheduleInitialization() {
 }
 
 constexpr std::pair<const char*, PLUGIN_LUA_FN> luaBindings[]{
+    {"overview", [](lua_State*) {
+        if (Overview::visible()) {
+            Overview::dismiss();
+            g_pInputManager->refocusPointer();
+        } else if (const auto monitor = Desktop::focusState()->monitor(); monitor && menuInputAvailable() && !gesture && !stripResize) {
+            dismissMenu();
+            setHoverCursor("");
+            Overview::open(monitor);
+            g_pSeatManager->setPointerFocus(nullptr, {});
+        }
+        return 0;
+    }},
     {"toggle", [](lua_State* lua) { return shelfAction(lua, "toggle"); }},
     {"join", [](lua_State* lua) { return shelfAction(lua, "join"); }},
     {"split", [](lua_State* lua) { return shelfAction(lua, "split"); }},
@@ -2146,6 +2193,13 @@ void removeHooks() {
 }
 } // namespace
 
+void Overview::toggleShelf(const PHLMONITOR& monitor) {
+    callShelfCallback("toggle", [&](lua_State* lua) {
+        Config::Lua::Objects::CLuaMonitor::push(lua, monitor);
+        return 1;
+    });
+}
+
 APICALL EXPORT std::string PLUGIN_API_VERSION() {
     return HYPRLAND_API_VERSION;
 }
@@ -2183,6 +2237,11 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE pluginHandle) {
 
     buttons = Event::bus()->m_events.input.mouse.button.listen(pointerButton);
     motion = Event::bus()->m_events.input.mouse.move.listen([](const Vector2D& position, Event::SCallbackInfo& info) {
+        if (Overview::visible()) {
+            Overview::motion(position);
+            info.cancelled = true;
+            return;
+        }
         validateMenu();
         if (shelfMenu && monitorAt(position) != shelfMenu->monitor.lock())
             dismissMenu();
@@ -2195,17 +2254,23 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE pluginHandle) {
             trackMotion(position);
     });
     menuKey = Event::bus()->m_events.input.keyboard.key.listen(menuKeyboard);
-    menuAxis = Event::bus()->m_events.input.mouse.axis.listen([](const IPointer::SAxisEvent&, Event::SCallbackInfo& info) {
+    menuAxis = Event::bus()->m_events.input.mouse.axis.listen([](const IPointer::SAxisEvent& event, Event::SCallbackInfo& info) {
+        if (!info.cancelled && Overview::routeAxis(event)) {
+            info.cancelled = true;
+            return;
+        }
         validateMenu();
         info.cancelled |= shelfMenu.has_value() || stripResize.has_value();
     });
     menuMonitorRemoved = Event::bus()->m_events.monitor.preRemoved.listen([](PHLMONITOR monitor) {
+        Overview::dismiss();
         if (stripResize && stripResize->monitor.lock() == monitor)
             cancelStripResize();
         if (shelfMenu && shelfMenu->monitor.lock() == monitor)
             dismissMenu();
     });
     menuMonitorLayout = Event::bus()->m_events.monitor.layoutChanged.listen([] {
+        Overview::dismiss();
         dismissMenu();
         cancelStripResize();
     });
@@ -2218,9 +2283,15 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE pluginHandle) {
             dismissMenu();
     });
     menuWorkspaceMove = Event::bus()->m_events.workspace.moveToMonitor.listen([](PHLWORKSPACE, PHLMONITOR) { validateMenu(); });
-    labelTitle = Event::bus()->m_events.window.title.listen(ShelfLabels::invalidate);
+    overviewOpen = Event::bus()->m_events.window.open.listen([](PHLWINDOW) { Overview::invalidate(); });
+    overviewMove = Event::bus()->m_events.window.moveToWorkspace.listen([](PHLWINDOW, PHLWORKSPACE) { Overview::invalidate(); });
+    labelTitle = Event::bus()->m_events.window.title.listen([](PHLWINDOW window) {
+        ShelfLabels::invalidate(window);
+        Overview::invalidate();
+    });
     labelClass = Event::bus()->m_events.window.class_.listen(ShelfLabels::invalidate);
     closeWindow = Event::bus()->m_events.window.close.listen([](PHLWINDOW window) {
+        Overview::forget(window);
         ShelfLabels::invalidate(window);
         const auto address = addressOf(window.get());
         if (shelfMenu && std::ranges::any_of(shelfMenu->members, [&](const auto& member) { return member.address == address; }))
@@ -2236,8 +2307,10 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE pluginHandle) {
         drawCardShortcuts(event);
         drawDragVisuals(event);
         drawMenu(event);
+        Overview::render(event);
     });
     configReload = Event::bus()->m_events.config.preReload.listen([] {
+        Overview::dismiss();
         dismissMenu();
         if (cardShortcutsHeld())
             damageFocusedShortcuts();
@@ -2247,6 +2320,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE pluginHandle) {
         cancelGesture();
     });
     lockScreen = g_pSessionLockManager->m_events.lock.listen([] {
+        Overview::dismiss();
         dismissMenu();
         cancelStripResize();
         cancelGesture();
@@ -2259,6 +2333,9 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE pluginHandle) {
 }
 
 APICALL EXPORT void PLUGIN_EXIT() {
+    Overview::dismiss();
+    overviewOpen.reset();
+    overviewMove.reset();
     initializeAfterReload.reset();
     initializePending.reset();
     buttons.reset();

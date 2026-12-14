@@ -1,4 +1,5 @@
 #include "labels.hpp"
+#include "shelf.hpp"
 
 #include <hyprland/src/config/ConfigValue.hpp>
 #include <hyprland/src/desktop/state/ViewState.hpp>
@@ -221,11 +222,6 @@ SP<Render::ITexture> iconTexture(const DesktopEntry& application, int size) {
     return iconTextures.insert(key, texture);
 }
 
-Render::CRenderPass& renderPass(const Event::SRenderStageEvent& event) {
-    auto& context = event.context->get();
-    return context.m_currentPass ? *context.m_currentPass : context.m_pass;
-}
-
 void drawTexture(const Event::SRenderStageEvent& event, const SP<Render::ITexture>& texture, const CBox& box, bool centered, float opacity = 1.0F) {
     if (!texture || !texture->ok())
         return;
@@ -238,7 +234,7 @@ void drawTexture(const Event::SRenderStageEvent& event, const SP<Render::ITextur
     data.box = CBox{position, texture->m_size};
     data.clipBox = box;
     data.a = opacity;
-    renderPass(event).add(makeUnique<CTexPassElement>(std::move(data)));
+    Shelf::renderPass(event).add(makeUnique<CTexPassElement>(std::move(data)));
 }
 
 std::string fontFamily() {
@@ -351,7 +347,7 @@ void renderLabel(const Event::SRenderStageEvent& event, const Label& label, cons
     background.box = pixels(label.box);
     background.color = CHyprColor{0xff171c24};
     background.round = std::round(5 * scale);
-    renderPass(event).add(makeUnique<CRectPassElement>(background));
+    Shelf::renderPass(event).add(makeUnique<CRectPassElement>(background));
 
     const size_t marks = std::min<size_t>(3, members.size());
     const double inset = 9, side = 8, step = 3;
@@ -366,12 +362,12 @@ void renderLabel(const Event::SRenderStageEvent& event, const Label& label, cons
             outline.box = pixels(mark.copy().expand(1));
             outline.color = background.color;
             outline.round = std::round(3 * scale);
-            renderPass(event).add(makeUnique<CRectPassElement>(outline));
+            Shelf::renderPass(event).add(makeUnique<CRectPassElement>(outline));
             CRectPassElement::SRectData fill;
             fill.box = pixels(mark);
             fill.color = CHyprColor{accents[windowAccent(members[i])]};
             fill.round = std::round(2 * scale);
-            renderPass(event).add(makeUnique<CRectPassElement>(fill));
+            Shelf::renderPass(event).add(makeUnique<CRectPassElement>(fill));
         }
     }
 
@@ -512,6 +508,14 @@ std::string displayName(const PHLWINDOW& window) {
         return app.name;
     auto title = plainText(window->metadata().title());
     return title.empty() ? "Window" : title;
+}
+
+bool drawIcon(const Event::SRenderStageEvent& event, const PHLWINDOW& window, const CBox& pixelBox) {
+    const auto texture = iconTexture(application(window), std::max(1, static_cast<int>(pixelBox.w)));
+    if (!texture)
+        return false;
+    drawTexture(event, texture, pixelBox, true);
+    return true;
 }
 
 void drawText(const Event::SRenderStageEvent& event, const CBox& pixelBox, const std::string& text,

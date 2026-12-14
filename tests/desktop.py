@@ -8,7 +8,6 @@ from hyprland_session import HyprlandSession, VirtualPointer, add_session_option
 
 
 def check_monitor_drag(session):
-    session.evaluate('hl.on("input.keyboard.key", function(_, _, state) if state == 1 then test_modifier_seen = true end end)')
     other = next(m for m in session.query("monitors") if m["name"] == "ShelfTest")
     target = (other["x"] + 640, other["y"] + 400)
     home = center(session.positions()["A"])
@@ -41,6 +40,9 @@ def test(session, overview, previews):
         assert session.ctl("plugin", "load", str(previews.resolve())) == "ok"
     if overview:
         session.evaluate('hl.bind("F3",function() hl.plugin.hyprexpo.expo("toggle") end,{release=true})')
+    elif previews:
+        session.evaluate('hl.bind("F3",function() hl.plugin.hyprshelf.overview() end)')
+        session.evaluate('hl.bind("9", function() desktop_key_seen = true end)')
 
     session.evaluate('hl.workspace_rule({workspace="1",layout="master"})')
     for title in ("A", "B", "C"):
@@ -78,10 +80,14 @@ def test(session, overview, previews):
     floating = rectangle(session.clients()["F"])
     assert session.clients()["F"]["pinned"] and "F" not in session.card_titles()
     dispatch(f'focus({{window={window_selector("A")}}})')
-    if overview:
+    if overview or previews:
         session.snapshot("Before overview")
-        for _ in range(2):
+        for opened in (True, False):
             session.run(session.options.wtype, "-k", "F3")
+            if not overview:
+                session.run(session.options.wtype, "-k", "9")
+                key_seen = session.ctl("repl", "return desktop_key_seen == true") == "true"
+                assert key_seen == (not opened)
         session.snapshot("After overview")
         assert session.query("activeworkspace")["tiledLayout"] == "lua:hyprshelf" and "C" in session.card_titles()
 

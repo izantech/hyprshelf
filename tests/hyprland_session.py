@@ -53,15 +53,19 @@ def center(rect):
     return x + w // 2, y + h // 2
 
 
-@contextmanager
 def hold_modifier(session, name, keysym):
-    session.evaluate("test_modifier_seen = false")
-    process = session.spawn(
-        f"modifier-{name}", session.options.wtype, "-M", name, "-P", keysym,
-        "-s", "1200", "-p", keysym, "-m", name,
-    )
+    return hold_key(session, keysym, name)
+
+
+@contextmanager
+def hold_key(session, keysym, modifier=None):
+    session.evaluate("test_key_seen = false")
+    args = ["-P", keysym, "-s", "1200", "-p", keysym]
+    if modifier:
+        args = ["-M", modifier, *args, "-m", modifier]
+    process = session.spawn(f"key-{keysym}", session.options.wtype, *args)
     try:
-        session.wait_for(f"{keysym} held", lambda: session.ctl("repl", "test_modifier_seen") == "true")
+        session.wait_for(f"{keysym} held", lambda: session.ctl("repl", "test_key_seen") == "true")
         yield
         assert process.wait(timeout=3) == 0
     finally:
@@ -69,8 +73,9 @@ def hold_modifier(session, name, keysym):
 
 
 class HyprlandSession:
-    def __init__(self, options):
+    def __init__(self, options, *, compositor_env=None):
         self.options = options
+        self.compositor_env = compositor_env
         self.children = []
         self.process = None
 
@@ -86,6 +91,7 @@ class HyprlandSession:
         config.write_text(
             f"""
 {shelf_setup}
+hl.on("input.keyboard.key", function(_, _, state) if state == 1 then test_key_seen = true end end)
 hl.monitor({{ output = "", mode = "preferred", position = "0x0", scale = {self.options.scale} }})
 hl.config({{
     general = {{ layout = "dwindle" }},
@@ -151,8 +157,11 @@ hl.config({{
         raise RuntimeError(f"Timed out waiting for {description}")
 
     def spawn(self, label, *args, cwd=None):
+        env = self.env
+        if label == "hyprland" and self.compositor_env:
+            env = env | self.compositor_env
         with (self.runtime / f"{label}.log").open("w") as log:
-            process = subprocess.Popen(args, cwd=cwd, env=self.env, stdout=log, stderr=subprocess.STDOUT)
+            process = subprocess.Popen(args, cwd=cwd, env=env, stdout=log, stderr=subprocess.STDOUT)
         self.children.append(process)
         return process
 
@@ -182,6 +191,11 @@ hl.config({{
 
     def focus(self):
         return self.query("activewindow").get("initialTitle")
+
+    def focus_window(self, title):
+        selector = json.dumps("address:" + self.clients()[title]["address"])
+        self.evaluate(f"hl.dispatch(hl.dsp.focus({{window={selector}}}))")
+        self.wait_for(f"{title} focused", lambda: self.focus() == title)
 
     def move_pointer(self, x, y):
         pos = self.query("cursorpos")
@@ -323,6 +337,18 @@ class VirtualPointer:
         self.send(5, 2, time.monotonic_ns() // 1_000_000, button, int(pressed))
         self.send(5, 4)
         self.sync()
+
+    def scroll(self, delta):
+        self.send(5, 5, 0)
+        self.send(5, 3, time.monotonic_ns() // 1_000_000, 0, round(delta * 256))
+        self.send(5, 4)
+        self.sync()
+
+    def drag(self, start, end, button=272):
+        self.move(*start)
+        self.button(button, True)
+        self.move(*end)
+        self.button(button, False)
 
     def click(self):
         self.button(272, True)

@@ -62,12 +62,6 @@ def workspace(session, selector):
     dispatch(session, f"focus({{workspace={json.dumps(selector)}}})")
 
 
-def focus(session, title):
-    selector = json.dumps("address:" + session.clients()[title]["address"])
-    dispatch(session, f"focus({{window={selector}}})")
-    session.wait_for(f"{title} focused", lambda: session.focus() == title)
-
-
 def roles(session, *cards):
     workspace_address = session.query("activeworkspace")["address"]
 
@@ -84,7 +78,7 @@ def open_shelf(session, stage, *cards, restored=False, app_id="hyprshelf-test"):
     for title, color in zip((stage, *cards), ("#18283f", "#26382a", "#432e34")):
         session.open_terminal(title, app_id=app_id, options=("-o", "cursor_blink_interval=0", "-o", f"background={color}"))
     session.clear_maximized_windows()
-    focus(session, stage)
+    session.focus_window(stage)
     if not restored:
         session.toggle()
     roles(session, *cards)
@@ -387,7 +381,7 @@ def save_dialog_test(session):
     session.wait_for("unsaved window", lambda: "Unsaved document" in session.clients())
     anchor = session.open_terminal("Anchor")
     session.clear_maximized_windows()
-    focus(session, "Stage")
+    session.focus_window("Stage")
     session.toggle()
     roles(session, "Member", "Unsaved document", "Anchor")
     with VirtualPointer(session) as pointer:

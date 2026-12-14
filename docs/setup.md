@@ -1,5 +1,7 @@
 # Setup and controls
 
+This guide covers the current checkout. For Hyprland `11cbc6c`, [HyprPM](../hyprpm.toml) currently installs HyprShelf **v0.1.0**. See the [v0.1.0 setup guide](https://github.com/izantech/hyprshelf/blob/v0.1.0/docs/setup.md) for the controls in that release. Overview, undo, numbered card shortcuts, strip resizing and automatic collapse are planned for **v0.2.0**.
+
 ## Install with HyprPM
 
 HyprShelf targets **Hyprland 0.57.2**, revision `11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947`. Install the HyprPM build dependencies, GCC 15 or newer, make, pkg-config, the development files for Lua 5.5, libeis, GTK 3 and GIO (including gio-unix). HyprPM prepares matching Hyprland headers and may prompt for administrator authentication when installing headers or updating its cache. [HyprPM documentation](https://wiki.hypr.land/Hyprland-Plugins/Using-Plugins/)
@@ -18,15 +20,9 @@ hl.bind("CTRL + ALT + S", function() hl.plugin.hyprshelf.toggle() end)
 hl.bind("CTRL + mouse:272", function() hl.plugin.hyprshelf.join() end, { non_consuming = true })
 hl.bind("CTRL + ALT + G", function() hl.plugin.hyprshelf.split() end)
 hl.bind("CTRL + ALT + H", function() hl.plugin.hyprshelf.shelve() end)
-hl.bind("CTRL + ALT + Z", function() hl.plugin.hyprshelf.undo() end)
-for index = 1, 9 do
-    hl.bind("SUPER + ALT + " .. index, function() hl.plugin.hyprshelf.activate(index) end)
-end
 ```
 
 Toggle Shelf on the current workspace, including a visible special workspace. Joining or splitting acts on the card under the pointer. Shelving acts on the focused stage member. Newly opened tiled windows take the stage. Floating and pinned windows retain their normal behavior.
-
-**Super+Alt+1–9** brings the corresponding card to the stage and focuses its last active window. Numbering starts at 1 from the top of a vertical strip or from the left of a horizontal strip. Each group counts as one card. The native plugin shows the numbers on the active monitor while both modifiers are held.
 
 If your configuration already runs `hyprpm reload` at startup, it will load HyprShelf along with your other enabled plugins. Otherwise, add this hook.
 
@@ -36,7 +32,7 @@ hl.on("hyprland.start", function()
 end)
 ```
 
-Run `hyprpm update` to refresh managed plugins, then log out and back in to load the new HyprShelf binary. The packaged library contains GNU-unique symbols, which can keep the old binary mapped after an unload. Reloading the configuration or unloading and loading the same plugin path can leave the old code running. Shelf restores the active profile once its layout loads.
+HyprPM selects the plugin commit pinned for your Hyprland revision when a matching entry exists. Run `hyprpm update` to refresh managed plugins, then log out and back in to load the new HyprShelf binary. The packaged library contains GNU-unique symbols, which can keep the old binary mapped after an unload. Reloading the configuration or unloading and loading the same plugin path can leave the old code running. Shelf restores the active profile once its layout loads.
 
 ### Hyprland version mismatch
 
@@ -56,7 +52,20 @@ To test the compiled plugin, add its absolute path to your test configuration an
 hl.plugin.load("/absolute/path/to/hyprshelf/native/hyprshelf.so")
 ```
 
-To try the local build in the demo, add `HYPRSHELF_PREVIEWS=1` to the environment of the [nested launch command](../README.md#try-the-demo).
+Use only one plugin loader per session. In a separate test configuration, skip the HyprPM startup hook when loading the local library directly.
+
+The development build also supports these bindings.
+
+```lua
+hl.bind("CTRL + ALT + Z", function() hl.plugin.hyprshelf.undo() end)
+for index = 1, 9 do
+    hl.bind("SUPER + ALT + " .. index, function() hl.plugin.hyprshelf.activate(index) end)
+end
+```
+
+**Super+Alt+1–9** brings the corresponding card to the stage and focuses its last active window. Numbering starts at 1 from the top of a vertical strip or from the left of a horizontal strip. Each group counts as one card. The native plugin shows the numbers on the active monitor while both modifiers are held.
+
+To try [overview](#overview) with **F3** in the demo, add `HYPRSHELF_PREVIEWS=1` to the environment of the [nested launch command](../README.md#try-the-demo).
 
 ## Use the Lua layout directly
 
@@ -168,6 +177,54 @@ choose **Always show strip**. Drag a member of a stage group toward that edge to
 shelve it and bring the strip back.
 
 A single window shows its application icon and name, with its title underneath when different. A small colored tile beside the text follows each window between the strip and stage. Group labels list members in order and show up to three overlapping tiles in their members’ colors. Groups larger than three show the first two members and a count of the remaining windows. Shelf reduces the number of label rows when space is tight.
+
+## Overview
+
+Overview is planned for **v0.2.0**. To use it now, [build the native plugin from this checkout](#build-from-a-checkout). The Lua-only layout and the current HyprPM release lack the overview action.
+
+Bind the toggle to a key of your choice. If you already use **F3** for Hyprexpo, replace that binding. HyprShelf draws its own overview and has no Hyprexpo dependency.
+
+```lua
+hl.bind("F3", function() hl.plugin.hyprshelf.overview() end)
+```
+
+Open overview on the focused monitor. The bar lists that monitor’s workspaces. The grid shows windows on the current workspace, including parked Shelf windows and floating windows. Pinned windows appear on every space on the monitor and count toward each total. Overview also works when Shelf is off or a window is fullscreen.
+
+### Controls
+
+Overview uses Hyprland's active keyboard, mouse button and wheel bindings automatically. You can change them in Hyprland without updating Shelf. For example, if you bind a side button to the next workspace, it switches workspaces while overview stays open.
+
+Overview reserves unmodified left clicks and drags, **Escape**, **0–9**, **P** and **Ctrl+Shift+Left/Right**. Modified shortcuts such as **Super+2** still follow your Hyprland configuration. During a left-button gesture, overview ignores other mouse buttons and scrolling. Unbound input stays out of the windows behind overview.
+
+| Action | Control |
+| --- | --- |
+| Focus a window and leave overview | Click its preview. A parked window brings its Shelf group on stage. |
+| Switch workspace and keep overview open | Click a space or press **1–9** for its position in the bar. |
+| Move a window | Drag it to a space, **New Space** or **Aux**. |
+| Create a workspace | Click **New Space**. The button appears when the bar has fewer than nine regular spaces. |
+| Remove a space | Click its **×**. Windows move left, or right for the first space. The last space stays. |
+| Reorder the bar | Drag a space horizontally or press **Ctrl+Shift+Left/Right** for the active space. |
+| Toggle the special workspace | Click **Aux** or press **0**. |
+| Toggle Shelf on the visible workspace | Click **Shelf**. |
+| Pin or unpin a floating window | Hover and press **P** or click the diamond. Exit fullscreen first. Unpin before moving. |
+| Request that an application close | Press and release on the **×** in its header. Move off the button before releasing to cancel. |
+| Leave overview | Click the background, use your overview shortcut or press **Escape**. During a drag, **Escape** cancels the drag first. |
+
+### Workspace numbers and empty spaces
+
+Each monitor starts at **Space 1**. For example, if the second monitor has Hyprland workspaces 6 and 7, overview labels them **Space 1** and **Space 2**. Named workspaces show their local position alongside the name. The numbers follow the bar order as you move or remove spaces and match the digit shortcuts in overview.
+
+For that second monitor, **2** selects workspace 7. A **Super+2** binding to Hyprland workspace 2 still selects workspace 2. Reordering changes only the bar. Hyprland IDs, workspace names and rules stay the same. You can click existing spaces beyond the ninth.
+
+**New Space** picks the lowest available positive Hyprland ID, skipping IDs reserved by other slots or bound to another monitor. Clicking it switches to the new workspace. Dropping a window on it moves the window there and keeps the current space selected.
+
+Hyprland can discard an empty workspace when you leave it. Overview keeps its place in the bar and recreates the workspace when you select it or move a window there. Removing a space frees its slot. A workspace that becomes active again can reappear. Empty slots and custom ordering are held in memory and disappear when you restart the session.
+
+### Aux
+
+Aux uses the visible special workspace if one is open. Otherwise it uses `special:hyprshelf` and adds a monitor suffix if another monitor owns that space. Select a regular space to hide Aux.
+
+[How overview works](overview.md) · [Documentation index](README.md)
 
 ## Mouse gestures with the plugin
 

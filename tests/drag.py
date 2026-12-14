@@ -278,7 +278,6 @@ def test(session, pointer):
     assert result == "ok", result
     session.ctl("dismissnotify")
     session.evaluate('hl.config({misc={disable_hyprland_logo=true}})')
-    session.evaluate('hl.on("input.keyboard.key", function(_, _, state) if state == 1 then test_modifier_seen = true end end)')
     if not session.options.baseline:
         radius = session.options.rounding
         power = session.options.rounding_power

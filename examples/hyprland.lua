@@ -33,6 +33,7 @@ local function action(name, argument)
 end
 
 hl.bind("CTRL + ALT + S", action("toggle"))
+if not shelf then hl.bind("F3", action("overview")) end
 hl.bind("CTRL + mouse:272", action("join"), { non_consuming = true })
 hl.bind("SUPER + J", hl.dsp.layout("togglesplit"))
 hl.bind("F9", hl.dsp.layout("togglesplit"))

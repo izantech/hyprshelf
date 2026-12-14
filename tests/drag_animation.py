@@ -267,7 +267,6 @@ def test(session, pointer):
             assert result == "ok", result
     session.ctl("dismissnotify")
     session.evaluate("hl.config({misc={disable_hyprland_logo=true}})")
-    session.evaluate('hl.on("input.keyboard.key", function(_, _, state) if state == 1 then test_modifier_seen = true end end)')
     for title, color in (("B", "#777777"), ("C", "#555555"), ("A", "#999999")):
         open_marked_terminal(session, title, color)
     session.clear_maximized_windows()

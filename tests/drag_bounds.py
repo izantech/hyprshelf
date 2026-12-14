@@ -159,7 +159,6 @@ def test(session, pointer):
     pointer.click()
     session.toggle()
     if options.group:
-        session.evaluate('hl.on("input.keyboard.key", function(_, _, state) if state == 1 then test_modifier_seen = true end end)')
         pointer.move_inside(session.clients()["C"])
         with hold_modifier(session, "ctrl", "Control_L"):
             pointer.click()
