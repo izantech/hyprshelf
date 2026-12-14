@@ -179,4 +179,6 @@ A binding that dispatches `hl.dsp.layout("togglesplit")` (for example Super+J) s
 
 The drag silhouette follows the pointer. The other windows move aside to show the proposed result. Release over a valid target to apply it.
 
+Drop a window on another monitor to move it to the workspace visible there. If Shelf is enabled there, the window takes the stage. Only the dragged window moves, even when it belongs to a group.
+
 [Documentation index](README.md)

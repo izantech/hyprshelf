@@ -808,7 +808,18 @@ function Shelf.pointer_button(address, pressed, x, y, modifiers, moved, button)
     gesture = nil
     if not press or press.address ~= address then return end
     local entry, id = press.entry, press.id
-    if visible_entry(hl.get_monitor_at(x, y)) ~= entry or not entry.windows[id] then return end
+    local window = entry.windows[id]
+    if not window or window.workspace ~= entry.workspace then return end
+    local monitor = hl.get_monitor_at(x, y)
+    if monitor ~= entry.workspace.monitor then
+        hide_drop_preview(press)
+        local destination = visible_workspace(monitor)
+        if moved and button == 272 and destination and visible_entry(entry.workspace.monitor) == entry then
+            hl.dispatch(hl.dsp.window.move({ window = window, workspace = selector(destination), follow = true }))
+        end
+        return
+    end
+    if visible_entry(monitor) ~= entry then return end
     local state = entry.state
     local changed
     if button == 273 then

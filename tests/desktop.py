@@ -4,7 +4,31 @@ import argparse
 import json
 from pathlib import Path
 
-from hyprland_session import HyprlandSession, add_session_options, parse_options, rectangle
+from hyprland_session import HyprlandSession, VirtualPointer, add_session_options, center, hold_modifier, parse_options, rectangle
+
+
+def check_monitor_drag(session):
+    session.evaluate('hl.on("input.keyboard.key", function(_, _, state) if state == 1 then test_modifier_seen = true end end)')
+    other = next(m for m in session.query("monitors") if m["name"] == "ShelfTest")
+    target = (other["x"] + 640, other["y"] + 400)
+    home = center(session.positions()["A"])
+    with VirtualPointer(session) as pointer:
+        pointer.move_inside(session.clients()["C"])
+        pointer.button(272, True)
+        pointer.move(*target)
+        assert session.clients()["C"]["workspace"]["id"] == 1
+        pointer.button(272, False)
+        session.wait_for("card moved to dwindle", lambda: session.clients()["C"]["workspace"]["id"]
+                         == other["activeWorkspace"]["id"] and "C" not in session.card_titles())
+        session.toggle()
+        assert session.query("activeworkspace")["tiledLayout"] == "lua:hyprshelf"
+        with hold_modifier(session, "logo", "Super_L"):
+            pointer.move_inside(session.clients()["C"])
+            pointer.button(272, True)
+            pointer.move(*home)
+            pointer.button(272, False)
+        session.wait_for("stage moved back to Shelf", lambda: session.clients()["C"]["workspace"]["id"] == 1
+                         and "A" in session.card_titles() and "C" not in session.card_titles())
 
 
 def test(session, overview, previews):
@@ -65,6 +89,10 @@ def test(session, overview, previews):
     session.evaluate('hl.monitor({output="ShelfTest",mode="1280x800",position="auto-right",scale=1})')
     assert session.ctl("output", "create", "headless", "ShelfTest") == "ok"
     session.wait_for("second monitor", lambda: len(session.query("monitors")) == 2)
+    if previews:
+        check_monitor_drag(session)
+        dispatch(f'focus({{window={window_selector("A")}}})')
+        session.wait_for("A restored on stage", lambda: "C" in session.card_titles())
     dispatch('workspace.move({workspace=1,monitor="ShelfTest"})')
     session.wait_for("workspace migration", lambda: session.clients()["C"]["monitor"] != session.clients()["B"]["monitor"]
                      and session.clients()["C"]["at"][0] >= session.monitor["width"] / session.monitor["scale"])

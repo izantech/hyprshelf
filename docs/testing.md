@@ -26,7 +26,7 @@ python tests/preview.py "$parent" --plugin "$plugin" --packaged --scale 1.6
 | `swaps.py` | A → B → C swaps, stable slots, numbered shortcuts, focus and layout restoration |
 | `groups.py` | Join, split, restore, undo, close and move. The optional plugin adds drag and resize coverage. |
 | `menu.py` | Four strip positions, live strip resizing, empty-strip collapse, label and card input, keyboard navigation, close actions, stale targets and persisted workspace preferences across a compositor restart. Use `--frames DIRECTORY --save-dialog` for captures and the GTK confirmation client. |
-| `desktop.py` | Per-workspace layout rules, fullscreen, floating and pinned windows, monitor migration and disconnect. Supply `--overview` with a matching hyprexpo plugin to exercise F3. |
+| `desktop.py` | Per-workspace layout rules, fullscreen, floating and pinned windows, monitor migration and disconnect. Use `--plugin` to test dragging between monitors with Shelf and dwindle. Supply `--overview` with a matching hyprexpo plugin to exercise F3. |
 | `preview.py` | Responsive browser viewport, motion and selection clicks. Compare `--lua-control` with `--plugin` at scales 1 and 1.6. |
 | `subsurface.py` | Subsurface placement, cropping, damage and transient activation. Builds its client with a C compiler, wayland-scanner, wayland-protocols and Wayland client headers. |
 | `drag.py`, `drag_bounds.py`, `drag_animation.py` | Drop outcomes, aspect ratio, decorated bounds and animation. Bounds options cover workspace overrides, portrait groups and offset monitors. |
