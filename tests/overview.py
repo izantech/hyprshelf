@@ -1,10 +1,46 @@
 #!/usr/bin/env python3
 
 import argparse
+import re
 from pathlib import Path
 
-from hyprland_session import HyprlandSession, VirtualPointer, add_session_options, parse_options
+from hyprland_session import HyprlandSession, VirtualPointer, add_session_options, hold_key, parse_options
 from visual import area, frame, present_frames
+
+
+def overview_bar(width, spaces):
+    action, gap, separation = 132, 16, 40
+    available = width - min(120, width * 0.1)
+    fixed = 3 * action + 2 * separation + spaces * gap
+    card = min(210, max(120, (available - fixed) / spaces))
+    natural = fixed + spaces * card
+    fit = min(1, available / natural)
+    x = (width - natural * fit) / 2
+    tiles = []
+    for tile_width, spacing in [(action, separation), *[(card, gap)] * spaces, (action, separation), (action, 0)]:
+        tiles.append((x, x + tile_width * fit))
+        x += (tile_width + spacing) * fit
+    return tiles
+
+
+def bar_center(tile):
+    return round(sum(tile) / 2), 78
+
+
+def window_targets(width, height):
+    grid_width = width - min(120, width * 0.1)
+    grid_height = height - 164 - min(40, (height - 164) / 8)
+    cell_width = (grid_width - 24) / 2
+    center_y = round(164 + grid_height / 2)
+    left = (round(width / 2 - (cell_width + 24) / 2), center_y)
+    right = (round(width / 2 + (cell_width + 24) / 2), center_y)
+    preview_height = min((cell_width - 16) * height / width, grid_height - 54)
+    card_width = min(cell_width, max(180, preview_height * width / height + 16))
+    close = (
+        round(right[0] + card_width / 2 - 18),
+        round(164 + (grid_height - preview_height) / 2 - 4),
+    )
+    return left, right, close
 
 
 def test(session):
@@ -16,6 +52,12 @@ def test(session):
 
     def key(name):
         session.run(options.wtype, "-k", name)
+
+    def check_terminal(title, digit):
+        session.run(options.wtype, "-k", digit, "-k", "Return")
+        output = session.runtime / f"keyboard-{title}.txt"
+        received = session.wait_for(f"keyboard returned to {title}", lambda: output.exists() and output.read_text())
+        assert received == digit, received
 
     def workspace(number):
         session.wait_for(f"workspace {number}", lambda: session.query("activeworkspace")["id"] == number)
@@ -44,12 +86,13 @@ def test(session):
     session.wait_for("B parked", lambda: session.card_titles() == {"B"})
 
     width, height = (round(session.monitor[axis] / options.scale) for axis in ("width", "height"))
-    first, second = (width // 2 - 187, 78), (width // 2 + 39, 78)
-    left = (round((width + 96) / 4), (height + 124) // 2)
-    right = (width - left[0], left[1])
+    shelf, first_tile, second_tile, _, _ = overview_bar(width, 2)
+    first, second = map(bar_center, (first_tile, second_tile))
+    _, _, single_add, single_aux = overview_bar(width, 1)
+    left, right, close = window_targets(width, height)
 
     def titles(image):
-        return [area(session, image, (x - 55, 46, 110, 30)).tobytes() for x, _ in (first, second)]
+        return [area(session, image, (x - 40, 46, 80, 30)).tobytes() for x, _ in (first, second)]
 
     def previews(second=(145, 70, 97)):
         image = frame(session)
@@ -82,7 +125,8 @@ def test(session):
         session.evaluate('hl.bind("2", function() overview_conflict = true end)')
         session.evaluate('hl.bind("mouse:272", function() overview_conflict = true end)')
         session.evaluate('hl.bind("mouse:278", function() hl.plugin.hyprshelf.overview() end)')
-        key("F8")
+        with hold_key(session, "F8"):
+            assert session.query("activeworkspace")["id"] == 1
         workspace(2)
         session.run(options.wtype, "-M", "ctrl", "-k", "2", "-m", "ctrl")
         workspace(1)
@@ -98,11 +142,7 @@ def test(session):
         capture("second")
         key("x")
         key("F10")
-        key("1")
-        key("Return")
-        output = session.runtime / "keyboard-C.txt"
-        session.wait_for("keyboard returned to C", lambda: output.exists() and output.read_text())
-        assert output.read_text() == "1", output.read_text()
+        check_terminal("C", "1")
         workspace(2)
 
         pointer.button(278, True)
@@ -142,26 +182,26 @@ def test(session):
         workspace(2)
         session.wait_for("space numbers stay in position after reorder", lambda: titles(frame(session)) == initial_titles)
         capture("reordered")
-        pointer.move(first[0] + 89, 44)
+        pointer.move(round(first_tile[1] - 16), 44)
         pointer.click()
         workspace(1)
         session.wait_for("space removed without closing clients", merged)
         capture("merged")
 
-        pointer.drag((width // 2, (height + 124) // 2), (width // 2 + 285, 78))
+        pointer.drag((width // 2, left[1]), bar_center(single_aux))
         session.wait_for("B moved to Aux", lambda: session.clients()["B"]["workspace"]["name"] == "special:hyprshelf")
         key("0")
         session.wait_for("Aux active", lambda: session.query("monitors")[0]["specialWorkspace"]["name"] == "special:hyprshelf")
         capture("aux")
         key("1")
         workspace(1)
-        pointer.move(width // 2 + 113, 78)
+        pointer.move(*bar_center(single_add))
         pointer.click()
         workspace(2)
         capture("empty")
         key("1")
         workspace(1)
-        pointer.move(width // 2 - 398, 78)
+        pointer.move(*bar_center(shelf))
         pointer.click()
         session.wait_for("Shelf disabled", lambda: session.query("activeworkspace")["tiledLayout"] == "dwindle")
         pointer.click()
@@ -179,28 +219,31 @@ def test(session):
         key("p")
         session.wait_for("C unpinned", lambda: not session.clients()["C"]["pinned"])
         key("Escape")
-        session.evaluate(f'hl.dispatch(hl.dsp.focus({{window="address:{address}"}}))')
+        session.focus_window("C")
         session.evaluate('hl.dispatch(hl.dsp.window.fullscreen({mode="fullscreen",action="set"}))')
         session.wait_for("C fullscreen", lambda: session.clients()["C"]["fullscreen"])
         key("F3")
         pointer.move(*right)
         fullscreen = session.wait_for("overview above fullscreen", lambda: previews((71, 135, 84)))
         capture("fullscreen", fullscreen)
-        preview_width = (width - 144) / 2 - 16
-        preview_height = preview_width * height / width
-        close = (round(width - 78), round(right[1] - preview_height / 2 - 4))
-        pointer.drag(close, right)
-        assert "C" in session.clients()
-        pointer.move(*close)
-        capture("close_after_cancel")
-        pointer.click()
+        close_event = re.compile(rb"xdg_toplevel[#@]\d+\.close\(")
+        with (session.runtime / "hyprland.log").open("rb") as trace:
+            trace.seek(0, 2)
+            # Each pointer round trip waits for Hyprland to process the gesture.
+            pointer.drag(close, right)
+            assert not close_event.search(trace.read())
+            pointer.move(*close)
+            capture("close_after_cancel")
+            pointer.click()
+            assert len(close_event.findall(trace.read())) == 1
         session.wait_for("C closed", lambda: "C" not in session.clients())
         key("2")
         workspace(2)
         key("1")
         workspace(1)
         assert session.ctl("reload") == "ok"
-        key("2")
+        session.focus_window("A")
+        check_terminal("A", "2")
         workspace(1)
         assert not session.ctl("configerrors")
 
@@ -224,6 +267,21 @@ def test(session):
     workspace(6)
     key("1")
     workspace(7)
+    session.evaluate('hl.bind("F8", hl.dsp.focus({workspace=1}))')
+    key("F8")
+    workspace(1)
+    primary = session.query("activeworkspace")
+    monitor = next(monitor for monitor in session.query("monitors") if monitor["name"] == "ShelfTest")
+    shelf_x, shelf_y = bar_center(overview_bar(round(monitor["width"] / monitor["scale"]), 2)[0])
+    with VirtualPointer(session) as pointer:
+        pointer.move(monitor["x"] + shelf_x, monitor["y"] + shelf_y)
+        pointer.click()
+    session.wait_for(
+        "Shelf toggled on the overview monitor",
+        lambda: any(w.get("id") == 7 and w["tiledLayout"] == "lua:hyprshelf" for w in session.query("workspaces")),
+    )
+    workspace(1)
+    assert session.query("activeworkspace")["tiledLayout"] == primary["tiledLayout"]
     key("Escape")
     assert not session.ctl("configerrors")
 
@@ -234,6 +292,6 @@ if __name__ == "__main__":
     parser.set_defaults(packaged=True)
     parser.add_argument("--plugin", type=Path, required=True, help="Path to the native plugin")
     parser.add_argument("--frames", type=Path, help="Directory for screenshots")
-    with HyprlandSession(parse_options(parser)) as session:
+    with HyprlandSession(parse_options(parser), compositor_env={"WAYLAND_DEBUG": "server"}) as session:
         test(session)
     print("PASS")

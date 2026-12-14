@@ -45,7 +45,6 @@ def test(session):
         assert result == "ok", result
     else:
         session.evaluate('hl.bind("CTRL + mouse:272", package.loaded.hyprshelf.join, {non_consuming=true})')
-    session.evaluate('hl.on("input.keyboard.key", function(_, _, state) if state == 1 then test_modifier_seen = true end end)')
 
     for title in ("A", "B", "C"):
         session.open_terminal(title)
