@@ -324,6 +324,18 @@ class VirtualPointer:
         self.send(5, 4)
         self.sync()
 
+    def scroll(self, delta):
+        self.send(5, 5, 0)
+        self.send(5, 3, time.monotonic_ns() // 1_000_000, 0, round(delta * 256))
+        self.send(5, 4)
+        self.sync()
+
+    def drag(self, start, end, button=272):
+        self.move(*start)
+        self.button(button, True)
+        self.move(*end)
+        self.button(button, False)
+
     def click(self):
         self.button(272, True)
         self.button(272, False)

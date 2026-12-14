@@ -25,10 +25,7 @@ def assert_adjacent(first, second, axis, tolerance=0):
 
 def drag(session, start, end, button=272):
     with VirtualPointer(session) as pointer:
-        pointer.move(*start)
-        pointer.button(button, True)
-        pointer.move(*end)
-        pointer.button(button, False)
+        pointer.drag(start, end, button)
 
 
 def join_card(session, title):

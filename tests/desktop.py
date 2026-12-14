@@ -41,6 +41,8 @@ def test(session, overview, previews):
         assert session.ctl("plugin", "load", str(previews.resolve())) == "ok"
     if overview:
         session.evaluate('hl.bind("F3",function() hl.plugin.hyprexpo.expo("toggle") end,{release=true})')
+    elif previews:
+        session.evaluate('hl.bind("F3",function() hl.plugin.hyprshelf.overview() end)')
 
     session.evaluate('hl.workspace_rule({workspace="1",layout="master"})')
     for title in ("A", "B", "C"):
@@ -78,7 +80,7 @@ def test(session, overview, previews):
     floating = rectangle(session.clients()["F"])
     assert session.clients()["F"]["pinned"] and "F" not in session.card_titles()
     dispatch(f'focus({{window={window_selector("A")}}})')
-    if overview:
+    if overview or previews:
         session.snapshot("Before overview")
         for _ in range(2):
             session.run(session.options.wtype, "-k", "F3")
