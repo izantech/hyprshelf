@@ -6,6 +6,7 @@
 #include <hyprland/src/config/shared/workspace/WorkspaceRuleManager.hpp>
 #include <hyprland/src/config/lua/ConfigManager.hpp>
 #include <hyprland/src/config/lua/LuaCaller.hpp>
+#include <hyprland/src/config/lua/objects/LuaMonitor.hpp>
 #include <hyprland/src/desktop/state/FocusState.hpp>
 #include <hyprland/src/desktop/state/ViewState.hpp>
 #include <hyprland/src/desktop/state/WindowState.hpp>
@@ -2192,8 +2193,11 @@ void removeHooks() {
 }
 } // namespace
 
-void Overview::toggleShelf() {
-    callShelfCallback("toggle", [](lua_State*) { return 0; });
+void Overview::toggleShelf(const PHLMONITOR& monitor) {
+    callShelfCallback("toggle", [&](lua_State* lua) {
+        Config::Lua::Objects::CLuaMonitor::push(lua, monitor);
+        return 1;
+    });
 }
 
 APICALL EXPORT std::string PLUGIN_API_VERSION() {

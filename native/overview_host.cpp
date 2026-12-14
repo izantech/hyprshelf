@@ -178,7 +178,7 @@ Scene snapshot(PHLMONITOR monitor) {
 
 void activate(PHLMONITOR monitor, Target target, const Scene& scene) {
     if (target.kind == Kind::Shelf)
-        return toggleShelf();
+        return toggleShelf(monitor);
     if (target.kind == Kind::Remove)
         return remove(monitor, target.id);
     if (target.kind == Kind::Window || target.kind == Kind::Close || target.kind == Kind::Pin) {

@@ -59,7 +59,7 @@ void reorder(PHLMONITOR monitor, uintptr_t source, uintptr_t destination);
 void layout(Frame& frame, Vector2D size);
 void draw(const Event::SRenderStageEvent& event, const Frame& frame);
 
-void toggleShelf();
+void toggleShelf(const PHLMONITOR& monitor);
 bool visible();
 void open(PHLMONITOR monitor);
 void dismiss();
